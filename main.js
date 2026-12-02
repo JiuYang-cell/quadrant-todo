@@ -362,15 +362,14 @@ const EN = {
   '选择颜色': 'Pick a color',
   '数据': 'Data',
   '导出任务数据': 'Export tasks',
-  '把当前全部任务以 JSON 复制到剪贴板，便于备份':
-    'Copy all tasks as JSON to the clipboard for backup.',
-  '复制 JSON': 'Copy JSON',
-  '复制失败：': 'Copy failed: ',
-  '已复制 ': 'Copied ',
-  ' 条任务到剪贴板': ' tasks to clipboard',
+  '把当前全部任务以 JSON 写入库内备份文件，便于备份':
+    'Write all tasks as JSON to a backup file inside your vault.',
+  '导出备份': 'Export backup',
+  '导出失败：': 'Export failed: ',
+  '已导出任务备份：': 'Tasks backup exported: ',
   '清空所有事项': 'Clear all tasks',
-  '不可撤销。建议先用上方「复制 JSON」备份。':
-    'Irreversible. Back up with “Copy JSON” first.',
+  '不可撤销。建议先用上方「导出备份」备份。':
+    'Irreversible. Export a backup first.',
   '清空全部': 'Clear all',
   '确定清空全部 ': 'Clear all ',
   ' 条事项？此操作不可撤销。': ' tasks? This cannot be undone.',
@@ -395,10 +394,11 @@ const EN = {
 let UI_LANG = 'zh';
 
 function obsidianLang() {
+  // Read Obsidian's own UI language marker only; nothing is written to
+  // Plugin data always goes through Obsidian's saveData() API.
   let l = '';
-  try { l = window.localStorage.getItem('language') || ''; } catch (e) { /* noop */ }
+  try { l = document.documentElement.lang || ''; } catch (e) { /* noop */ }
   if (!l) { try { l = (window.i18next && window.i18next.language) || ''; } catch (e) { /* noop */ } }
-  if (!l) { try { l = document.documentElement.lang || ''; } catch (e) { /* noop */ } }
   if (!l) { try { l = navigator.language || ''; } catch (e) { /* noop */ } }
   return String(l || 'zh').toLowerCase();
 }
@@ -719,6 +719,24 @@ module.exports = class QuadrantTodoPlugin extends Plugin {
     this.notifyAll();
     new Notice(ok ? PLUGIN_NAME + ': 已从本地数据文件重新载入' : PLUGIN_NAME + ': 已把当前数据写入本地文件');
     return ok;
+  }
+
+  // Export tasks to a JSON file inside the vault
+  async exportTasksBackup() {
+    const parts = this.dataPath().split('/');
+    parts.pop();
+    const dir = parts.join('/');
+    const name = 'quadrant-todo-backup-' + today() + '-' + Date.now().toString(36) + '.json';
+    const path = dir ? dir + '/' + name : name;
+    try {
+      await this.ensureFolder(dir);
+      await this.app.vault.create(path, JSON.stringify(this.data.tasks, null, 2));
+      new Notice(t('已导出任务备份：') + path);
+      return path;
+    } catch (e) {
+      new Notice(t('导出失败：') + (e && e.message || e));
+      return null;
+    }
   }
 
   // 从每日详情笔记（托管区块里的 - [ ] / - [x]）反向导入事项
@@ -2286,17 +2304,14 @@ class QTSettingTab extends PluginSettingTab {
 
     new Setting(c)
       .setName('导出任务数据')
-      .setDesc('把当前全部任务以 JSON 复制到剪贴板，便于备份')
-      .addButton(b => b.setButtonText('复制 JSON').onClick(async () => {
-        try {
-          await navigator.clipboard.writeText(JSON.stringify(this.plugin.data.tasks, null, 2));
-          new Notice(t('已复制 ') + this.plugin.data.tasks.length + t(' 条任务到剪贴板'));
-        } catch (e) { new Notice(t('复制失败：') + e.message); }
+      .setDesc('把当前全部任务以 JSON 写入库内备份文件，便于备份')
+      .addButton(b => b.setButtonText('导出备份').onClick(() => {
+        this.plugin.exportTasksBackup();
       }));
 
     new Setting(c)
       .setName('清空所有事项')
-      .setDesc('不可撤销。建议先用上方「复制 JSON」备份。')
+      .setDesc('不可撤销。建议先用上方「导出备份」备份。')
       .addButton(b => b.setButtonText('清空全部').setWarning().onClick(() => {
         if (!confirm(t('确定清空全部 ') + this.plugin.data.tasks.length + t(' 条事项？此操作不可撤销。'))) return;
         this.plugin.data.tasks = [];

@@ -103,8 +103,7 @@
   background: var(--background-secondary);
   display: grid;
   grid-template-columns: repeat(7, minmax(0, 1fr));
-  column-gap: 4px;
-  row-gap: 4px;
+  gap: 4px;
 }
 
 /* 跨天横条（网格项，行由行模板决定） */
@@ -133,7 +132,7 @@
 .qt-root .qt-bar-h.h-l { left: 0; border-radius: 3px 0 0 3px; }
 .qt-root .qt-bar-h.h-r { right: 0; border-radius: 0 3px 3px 0; }
 .qt-root .qt-bar:hover .qt-bar-h { opacity: .45; }
-.qt-root .qt-bar-h:hover { opacity: .9 !important; }
+.qt-root .qt-bar:hover .qt-bar-h:hover { opacity: .9; }
 .qt-root .qt-bar:hover { filter: brightness(1.05); }
 .qt-root .qt-bar.cut-l { border-top-left-radius: 0; border-bottom-left-radius: 0; }
 .qt-root .qt-bar.cut-r { border-top-right-radius: 0; border-bottom-right-radius: 0; }

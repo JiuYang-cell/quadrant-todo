@@ -95,10 +95,10 @@ If the data file ever contains git conflict markers, the plugin falls back to th
 
 ```bash
 node --check main.js
-node _test.js          # fake DOM + fake Obsidian API, 94 assertions
+node _test.js          # fake DOM + fake Obsidian API, 100 assertions
 ```
 
-Releases are automated by `.github/workflows/release.yml`: push a tag whose name matches `version` in `manifest.json` and the workflow verifies the match, then creates a GitHub Release with `main.js`, `manifest.json` and `styles.css` attached.
+Releases are automated by `.github/workflows/release.yml`: push a tag whose name matches `version` in `manifest.json` and the workflow verifies the match, generates a cryptographic build-provenance attestation for the three files with `actions/attest`, then creates a GitHub Release with `main.js`, `manifest.json` and `styles.css` attached.
 
 ## License
 

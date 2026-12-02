@@ -7,6 +7,8 @@ on:
 
 permissions:
   contents: write
+  id-token: write
+  attestations: write
 
 jobs:
   release:
@@ -22,6 +24,16 @@ jobs:
             echo "Tag $tag != manifest version $ver" >&2
             exit 1
           fi
+
+      # Cryptographically attest the exact files published as release assets,
+      # so users can verify they came from this repository.
+      - name: Attest build provenance
+        uses: actions/attest@v4
+        with:
+          subject-path: |
+            main.js
+            manifest.json
+            styles.css
 
       - name: Create GitHub release with plugin assets
         env:

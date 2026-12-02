@@ -54,16 +54,17 @@
 
 ```bash
 node --check main.js
-node _test.js        # 假 DOM + 假 Obsidian API，94 条断言
+node _test.js        # 假 DOM + 假 Obsidian API，100 条断言
 ```
 
-发版流程见 `.github/workflows/release.yml`：打一个与 `manifest.json` 里 `version` 一致的 tag，工作流会自动创建 Release 并附上 `main.js` / `manifest.json` / `styles.css`。
+发版流程见 `.github/workflows/release.yml`：打一个与 `manifest.json` 里 `version` 一致的 tag，工作流先用 `actions/attest` 为三个产物生成构建来源证明（artifact attestation），再创建 Release 附上 `main.js` / `manifest.json` / `styles.css`。
 
 ## 上架进度（作者备忘，非插件文档）
 
 1. ✅ GitHub 公开仓库已建立：<https://github.com/JiuYang-cell/quadrant-todo>。
 2. ✅ `manifest.json` 的 `author` / `authorUrl` 已与 GitHub 账号一致（`JiuYang` / `JiuYang-cell`）。
 3. ✅ 已打 tag `1.3.0` 触发 Release，三个产物齐全并通过 sha256 校验；Actions 工作流 `success`。
+   ✅ 随后按社区审核意见修复 README / CSS / 剪贴板 / localStorage，并打 tag `1.3.1` 重新发版（含 artifact attestations）。
 4. ⬜ 向 `obsidianmd/obsidian-releases` 提 PR，在 `community-plugins.json` 追加：
 
    ```json
