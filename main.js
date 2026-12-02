@@ -605,8 +605,18 @@ module.exports = class QuadrantTodoPlugin extends Plugin {
     }
     UI_LANG = resolveLang(this.data.settings.uiLang);
     // 库内数据文件优先：插件重装 / 换设备后仍可自动读回原有事项
-    await this.loadVaultData();
-    UI_LANG = resolveLang(this.data.settings.uiLang);
+    // 启动早期 Vault 索引尚未建好，直接读写会把已有文件误判为“不存在”，
+    // 进而触发 “File already exists”。因此等 layout ready 后再读库内数据。
+    if (this.app.workspace.layoutReady) {
+      await this.loadVaultData();
+      UI_LANG = resolveLang(this.data.settings.uiLang);
+    } else {
+      this.app.workspace.onLayoutReady(() => {
+        this.loadVaultData()
+          .then(() => { UI_LANG = resolveLang(this.data.settings.uiLang); this.notifyAll(); })
+          .catch(() => {});
+      });
+    }
 
     this.registerView(VIEW_TYPE, leaf => new QuadrantTodoView(leaf, this));
     this.addSettingTab(new QTSettingTab(this.app, this));
@@ -671,9 +681,19 @@ module.exports = class QuadrantTodoPlugin extends Plugin {
     try {
       const parts = path.split('/'); parts.pop();
       await this.ensureFolder(parts.join('/'));
+      const adapter = this.app.vault.adapter;
       let f = this.app.vault.getAbstractFileByPath(path);
-      if (!f) f = await this.app.vault.create(path, payload);
-      else if (await this.app.vault.read(f) !== payload) await this.app.vault.modify(f, payload);
+      if (f) {
+        if (await this.app.vault.read(f) !== payload) await this.app.vault.modify(f, payload);
+        return f;
+      }
+      // 索引未就绪但磁盘上文件已存在：直接走 adapter，避免 create 抛 “File already exists”
+      if (await adapter.exists(path)) {
+        const current = await adapter.read(path);
+        if (current !== payload) await adapter.write(path, payload);
+        return null;
+      }
+      f = await this.app.vault.create(path, payload);
       return f;
     } catch (e) {
       new Notice(PLUGIN_NAME + ': 写入本地数据失败 ' + path + ' — ' + (e && e.message || e));
@@ -688,8 +708,10 @@ module.exports = class QuadrantTodoPlugin extends Plugin {
     try {
       f = this.app.vault.getAbstractFileByPath(path);
       if (f) raw = await this.app.vault.read(f);
+      // 启动早期索引可能还没有这个文件，但磁盘上已经存在：直接用 adapter 读
+      else if (await this.app.vault.adapter.exists(path)) raw = await this.app.vault.adapter.read(path);
     } catch (e) { /* 读不到就走迁移分支 */ }
-    if (!f || !raw) {
+    if (!raw) {
       // 首次安装：把插件目录 data.json 里的现有数据迁移成库内文件
       await this.writeVaultData();
       return false;
@@ -705,6 +727,7 @@ module.exports = class QuadrantTodoPlugin extends Plugin {
       this.data.settings = normSettings(d.settings);
       this.data.reviews = (d.reviews && typeof d.reviews === 'object' && !Array.isArray(d.reviews))
         ? d.reviews : {};
+      UI_LANG = resolveLang(this.data.settings.uiLang);
       await this.saveData(this.data);   // 同步插件目录缓存，保证下次启动兜底
       return true;
     } catch (e) {
