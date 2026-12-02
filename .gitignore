@@ -1,0 +1,8 @@
+# 插件运行数据 / 本地缓存，绝不要提交到公开仓库
+data.json
+_test.js
+*.bak
+*.bak2
+
+.DS_Store
+node_modules/

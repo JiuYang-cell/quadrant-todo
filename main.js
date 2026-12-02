@@ -1,0 +1,2310 @@
+'use strict';
+
+/*
+ * Quadrant Todo (quadrant-todo)
+ * ---------------------------------------------------------------
+ * 1. 任务创建时必须选择四象限级别（Q1~Q4）
+ * 2. 月视图：每个日期格可新建事项；跨天事项按周切分成甘特横条
+ * 3. 点日期进入「当日详情」，把当天所有事项按四象限 2x2 分布
+ * 4. 「月度统计」把当月所有事项按四象限汇总
+ *
+ * 联动：所有写操作走 plugin.persist() -> notifyAll()，
+ * 广播重绘所有已打开的视图（月历 / 当日详情 / 多标签页），
+ * 因此日详情与月历数据始终一致。
+ */
+
+const {
+  Plugin, ItemView, Modal, Notice, PluginSettingTab, Setting,
+} = require('obsidian');
+
+const VIEW_TYPE = 'quadrant-todo-view';
+const PLUGIN_NAME = 'Quadrant Todo';   // 插件正式名称（不随界面语言变化）
+
+const DEFAULT_QUADS = [
+  { key: 'q1', id: 1, emoji: '🟥', name: '立即做',       axis: '重要 × 紧急',     color: '#e74c3c' },
+  { key: 'q2', id: 2, emoji: '🟩', name: '计划做',       axis: '重要 × 不紧急',   color: '#27ae60' },
+  { key: 'q3', id: 3, emoji: '🟨', name: '委托 / 简化',  axis: '不重要 × 紧急',   color: '#f39c12' },
+  { key: 'q4', id: 4, emoji: '🟦', name: '减少 / 放弃',  axis: '不重要 × 不紧急', color: '#3498db' },
+];
+
+const DEFAULT_SETTINGS = {
+  weekStart: 1,          // 1=周一 0=周日
+  defaultView: 'month',  // month | day | stats
+  defaultQuadrant: 2,
+  showCompleted: true,
+  maxPerCell: 3,
+  statsScope: 'overlap', // overlap=与本月有交集 | startInMonth=仅开始于本月
+  showHolidays: true,    // 月历上显示法定节假日与节气
+  uiLang: 'auto',        // auto=跟随 Obsidian 系统语言 | zh | en
+  dailyFolder: '四象限计划/每日详情',  // 每日详情笔记存放目录（相对库根）
+  dataFile: '四象限计划/数据/quadrant-todo.json', // 库内数据文件：重装/换设备也能读回
+  autoSyncDaily: true,   // 打开/刷新当日详情时自动同步笔记
+  quads: DEFAULT_QUADS.map(q => Object.assign({}, q)),
+};
+
+/* ---------------- 通用工具 ---------------- */
+
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined && text !== null) e.textContent = String(text);
+  return e;
+}
+function pad(n) { return String(n).padStart(2, '0'); }
+function fmtDate(d) { return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
+function parseDate(s) {
+  const p = String(s || '').split('-').map(Number);
+  return new Date(p[0] || 1970, (p[1] || 1) - 1, p[2] || 1);
+}
+function addDays(s, n) {
+  const d = parseDate(s);
+  d.setDate(d.getDate() + n);
+  return fmtDate(d);
+}
+function diffDays(a, b) {
+  return Math.round((parseDate(b) - parseDate(a)) / 86400000);
+}
+function today() { return fmtDate(new Date()); }
+function monthStart(y, m) { return y + '-' + pad(m) + '-01'; }
+function monthEnd(y, m) { return fmtDate(new Date(y, m, 0)); }
+function monthLabel(y, m) {
+  if (UI_LANG === 'en') {
+    return new Date(y, m - 1, 1).toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+  }
+  return y + ' 年 ' + m + ' 月';
+}
+function weekdayCn(s) {
+  const i = parseDate(s).getDay();
+  return UI_LANG === 'en'
+    ? ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][i]
+    : ['日', '一', '二', '三', '四', '五', '六'][i];
+}
+function uid() { return 't' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7); }
+// 规范化库内目录：去掉盘符/前导斜杠/上跳，禁止 .md 结尾
+function cleanVaultFolder(p) {
+  let s = String(p || '').replace(/\\/g, '/').trim();
+  s = s.replace(/^[a-zA-Z]:/, '').replace(/^\/+/, '').replace(/\.md$/i, '');
+  s = s.split('/').map(x => x.trim()).filter(x => x && x !== '.' && x !== '..').join('/');
+  return s.replace(/\/{2,}/g, '/').replace(/\/$/, '');
+}
+// 规范化库内文件路径（保留扩展名）
+// Git 双端同时写同一份数据文件会产生 <<<<<<< / ======= / >>>>>>> 冲突标记。
+// 解析失败时按「本地(HEAD/ours)一侧」抢救，至少能启动插件而不是丢数据。
+function parseVaultJson(raw) {
+  try { return { data: JSON.parse(raw), repaired: false }; } catch (e) { /* 继续尝试 */ }
+  if (!/^<<<<<<<[^\n]*$/m.test(raw)) return { data: null, repaired: false };
+  const cleaned = raw.replace(
+    /^<<<<<<<[^\n]*\r?\n([\s\S]*?)^=======\r?\n[\s\S]*?^>>>>>>>[^\n]*\r?$/gm, '$1');
+  try { return { data: JSON.parse(cleaned), repaired: true }; } catch (e) { return { data: null, repaired: false }; }
+}
+
+function cleanVaultFile(p, ext) {
+  let s = String(p || '').replace(/\\/g, '/').trim();
+  s = s.replace(/^[a-zA-Z]:/, '').replace(/^\/+/, '');
+  s = s.split('/').map(x => x.trim()).filter(x => x && x !== '.' && x !== '..').join('/')
+    .replace(/\/{2,}/g, '/').replace(/^\/|\/$/g, '');
+  if (ext && !new RegExp('\\.' + ext + '$', 'i').test(s)) s += '.' + ext;
+  return s;
+}
+function debounce(fn, ms) {
+  let timer = null;
+  return function () { clearTimeout(timer); timer = setTimeout(fn, ms); };
+}
+function hexToRgba(hex, alpha) {
+  let h = String(hex || '').replace('#', '');
+  if (h.length === 3) h = h[0] + h[0] + h[1] + h[1] + h[2] + h[2];
+  const n = parseInt(h, 16);
+  if (isNaN(n)) return 'rgba(128,128,128,' + alpha + ')';
+  return 'rgba(' + ((n >> 16) & 255) + ',' + ((n >> 8) & 255) + ',' + (n & 255) + ',' + alpha + ')';
+}
+function normSettings(s) {
+  const out = Object.assign({}, DEFAULT_SETTINGS);
+  out.quads = DEFAULT_QUADS.map(q => Object.assign({}, q));
+  if (!s || typeof s !== 'object') return out;
+  if (s.weekStart === 0 || s.weekStart === 1) out.weekStart = s.weekStart;
+  if (['month', 'day', 'stats'].indexOf(s.defaultView) >= 0) out.defaultView = s.defaultView;
+  const dq = Number(s.defaultQuadrant);
+  if (dq >= 1 && dq <= 4) out.defaultQuadrant = dq;
+  if (typeof s.showCompleted === 'boolean') out.showCompleted = s.showCompleted;
+  const mp = Number(s.maxPerCell);
+  if (mp >= 1 && mp <= 10) out.maxPerCell = mp;
+  if (['overlap', 'startInMonth'].indexOf(s.statsScope) >= 0) out.statsScope = s.statsScope;
+  if (typeof s.showHolidays === 'boolean') out.showHolidays = s.showHolidays;
+  if (['auto', 'zh', 'en'].indexOf(s.uiLang) >= 0) out.uiLang = s.uiLang;
+  if (typeof s.dailyFolder === 'string') out.dailyFolder = cleanVaultFolder(s.dailyFolder);
+  if (typeof s.dataFile === 'string') out.dataFile = cleanVaultFile(s.dataFile, 'json');
+  if (typeof s.autoSyncDaily === 'boolean') out.autoSyncDaily = s.autoSyncDaily;
+  if (Array.isArray(s.quads) && s.quads.length === 4) {
+    s.quads.forEach((q, i) => {
+      if (q && typeof q.name === 'string') out.quads[i].name = q.name;
+      if (q && /^#[0-9a-fA-F]{6}$/.test(q.color)) out.quads[i].color = q.color;
+    });
+  }
+  return out;
+}
+function normTask(t) {
+  if (!t || !t.title) return null;
+  // start 为空 = 未安排事项（停在日历下方的收件箱里，拖到日期上才排期）
+  let start = String(t.start || '');
+  let end = String(t.end || '');
+  if (!start) {
+    start = ''; end = '';
+  } else {
+    if (!end) end = start;
+    if (end < start) { const tmp = start; start = end; end = tmp; }
+  }
+  const q = Number(t.quadrant);
+  return {
+    id: t.id || uid(),
+    title: String(t.title),
+    quadrant: (q >= 1 && q <= 4) ? q : 2,
+    start, end,
+    done: !!t.done,
+    note: t.note ? String(t.note) : '',
+    createdAt: Number(t.createdAt) || Date.now(),
+  };
+}
+function buildWeeks(year, month, weekStart) {
+  const first = new Date(year, month - 1, 1);
+  const lead = (first.getDay() - weekStart + 7) % 7;
+  const gridStart = new Date(year, month - 1, 1 - lead);
+  const weeks = [];
+  for (let w = 0; w < 6; w++) {
+    const days = [];
+    for (let d = 0; d < 7; d++) {
+      const dt = new Date(gridStart.getFullYear(), gridStart.getMonth(), gridStart.getDate() + w * 7 + d);
+      days.push(fmtDate(dt));
+    }
+    weeks.push(days);
+  }
+  // 去掉完全不属于本月的最后一周（保持视图紧凑）
+  const ym = year + '-' + pad(month);
+  if (weeks.length > 4 && weeks[weeks.length - 1].every(d => !d.startsWith(ym))) weeks.pop();
+  return weeks;
+}
+
+/* ============================================================
+   界面语言：跟随 Obsidian 系统语言（也可在设置里手动指定）
+   ============================================================ */
+
+const EN = {
+  // 通用
+  '新建四象限任务': 'New quadrant task',
+  '月视图': 'Month',
+  '当日详情': 'Day',
+  '月度统计': 'Monthly',
+  '年度统计': 'Yearly',
+  '今天': 'Today',
+  '+ 新建事项': '+ New task',
+  '新建事项': 'New task',
+  '编辑事项': 'Edit task',
+  '事项标题': 'Title',
+  '要做什么？': 'What to do?',
+  '四象限级别（必选）': 'Quadrant (required)',
+  '备注': 'Notes',
+  '备注（可选）': 'Notes (optional)',
+  '删除': 'Delete',
+  '取消': 'Cancel',
+  '保存': 'Save',
+  '编辑': 'Edit',
+  '合计': 'Total',
+  '无': 'None',
+  '未安排': 'Unscheduled',
+  '已完成': 'Done',
+  '完成率': 'Completion',
+  '事项总数': 'Total tasks',
+  '跨天事项': 'Multi-day',
+  '复盘天数': 'Days reviewed',
+  '共 ': 'Total ',
+  ' 项': '',
+  '完成 ': 'Done ',
+  '完成率 ': 'Rate ',
+  '占本月 ': 'of month ',
+  '占全年 ': 'of year ',
+  '待办': 'To do',
+  '打开今日详情笔记': 'Open today’s detail note',
+  '每日详情笔记': 'Daily note',
+  '📄 每日详情笔记': '📄 Daily note',
+  '每天一个 Markdown 笔记，按四象限列出当天事项并附当日复盘。可写相对库根目录的路径；只更新笔记中由插件托管的区块，你手写的内容不会被覆盖。':
+    'One Markdown note per day, listing tasks by quadrant plus the daily review. Path is relative to the vault root; only the plugin-managed block is updated, your own text is preserved.',
+  '存放文件夹': 'Note folder',
+  '相对 Obsidian 库根目录，支持多级目录；留空则放在库根目录':
+    'Relative to the vault root; subfolders supported. Empty = vault root',
+  '四象限计划/每日详情': 'Quadrant Todo/Daily',
+  '自动同步到笔记': 'Auto-sync to note',
+  '打开或刷新当日详情时自动写入 / 更新该日笔记；关闭后只能通过「📄 每日详情笔记」按钮手动生成':
+    'Write/update the note whenever a day view opens or refreshes. When off, use the 📄 Daily note button instead.',
+  '批量补建已有日期': 'Generate notes for existing dates',
+  '为所有已有事项和复盘记录的日期各生成一个笔记文件':
+    'Create one note for every date that has tasks or a review',
+  '立即生成': 'Generate now',
+  '本地数据': 'Local data',
+  '任务、复盘与设置保存在 Vault 内的 JSON 文件里，不在插件目录中。把插件发布/重装到别的库后，只要把这个文件放进库里，打开插件就会自动读回数据。':
+    'Tasks, reviews and settings live in a JSON file inside the vault, not in the plugin folder. After publishing/reinstalling into another vault, just place this file there and the plugin will load it on startup.',
+  '数据文件': 'Data file',
+  '相对库根目录的 .json 路径；修改后会自动把当前数据写入新位置':
+    'Path to a .json file relative to the vault root; current data is written to the new location on change',
+  '四象限计划/数据/quadrant-todo.json': 'Quadrant Todo/data/quadrant-todo.json',
+  '重新载入 / 立即导出': 'Reload / export',
+  '文件存在时以文件为准重新读取；不存在时把当前数据写进去':
+    'Read from the file when it exists; otherwise write current data to it',
+  '重新载入': 'Reload',
+  '导出到文件': 'Export to file',
+  '从每日详情笔记导入': 'Import from daily notes',
+  '扫描存放文件夹里的 YYYY-MM-DD.md，把托管区块中的任务反向导入（按日期+标题去重）':
+    'Scan YYYY-MM-DD.md in the note folder and import tasks from the managed block (deduped by date + title)',
+  '扫描并导入': 'Scan & import',
+  '默认视图': 'Default view',
+  // 月历
+  '点日期数字看当日四象限详情 · 点格子右上角 + 新建 · 跨天事项自动变成横条 · 任一处修改，月历与详情实时联动':
+    'Click a date number for day detail · click + in a cell to add · multi-day items become bars · everything stays in sync',
+  '打开当日详情（': 'Open day detail (',
+  '在这天新建事项': 'New task on this day',
+  '标记完成': 'Toggle done',
+  '在这个日期新建事项': 'New task on this date',
+  '+ 还有 ': '+ ',
+  '点击编辑': 'Click to edit',
+  '左右拖动改日期 · 拖两端改时长 · 点击编辑':
+    'Drag to move · drag edges to resize · click to edit',
+  '拖动可改期 · 点击编辑': 'Drag to reschedule · click to edit',
+  '未安排（': 'Unscheduled (',
+  '拖到上方日历任意日期即可排期；日历里的事项拖回这里可取消排期':
+    'Drag onto any date to schedule; drag back here to clear the date',
+  '新建未安排事项': 'New unscheduled task',
+  '暂无未安排事项 · 点右上角 + 添加，或把日历里的事项拖到这里':
+    'Nothing unscheduled · click + or drag items back here',
+  '暂无未安排事项 · 在下方输入框回车添加，或把日历里的事项拖到这里':
+    'Nothing unscheduled · type below and press Enter, or drag items back here',
+  '添加': 'Add',
+  '详细': 'Details',
+  '打开完整编辑（备注、跨天…）': 'Open full editor (notes, multi-day…)',
+  '四象限级别': 'Quadrant level',
+  '可选：直接排到某天（留空＝未安排）': 'Optional: schedule a date (empty = inbox)',
+  '取消排期 → 未安排': 'Clear date',
+  '排到 ': 'Schedule on ',
+  '拖到日历日期或下方收件箱': 'Drop on a date or the inbox below',
+  '单日': 'Single day',
+  '单日事项 · 显示在该日期格内': 'Single-day task · shown in that cell',
+  '未评分': 'Not rated',
+  '今日完成度': 'Today’s completion',
+  '已保存': 'Saved',
+  '输入中…': 'Typing…',
+  // 当日详情
+  '· 已完成 ': ' · done ',
+  '← 返回月视图': '← Back to month',
+  '← 紧急　': '← Urgent　',
+  '　不紧急 →': '　Not urgent →',
+  '↑ 重要　　↓ 不重要': '↑ Important　　↓ Not important',
+  '暂无事项，点右上角 + 添加': 'No tasks yet — click + to add',
+  '📝 今日复盘': '📝 Daily review',
+  '自动保存 · 仅属于 ': 'Auto-saved · ',
+  '✅ 做得好': '✅ What went well',
+  '🔧 待改进': '🔧 What to improve',
+  '🎯 明日重点': '🎯 Tomorrow’s focus',
+  '今天哪些事推进得不错？': 'What moved forward today?',
+  '哪里卡住了、下次怎么避免？': 'Where did you get stuck? How to avoid it?',
+  '明天最重要的 1~3 件事': 'Top 1–3 things for tomorrow',
+  // 统计
+  '按四象限汇总': 'Summary by quadrant',
+  '按四象限汇总（全年）': 'Summary by quadrant (year)',
+  '汇总明细': 'Summary detail',
+  '象限': 'Quadrant',
+  '总数': 'Total',
+  '未完成': 'Open',
+  '占比': 'Share',
+  '当月全部事项（按象限分组）': 'All tasks this month (by quadrant)',
+  '全年事项（按象限分组）': 'All tasks this year (by quadrant)',
+  '12 个月趋势（点柱子查看该月统计）': '12-month trend (click a bar)',
+  '月度 × 象限分布': 'Month × quadrant',
+  '月份': 'Month',
+  '复盘': 'Review',
+  '统计口径：与本月有交集（含跨月事项）': 'Scope: overlapping the month (incl. cross-month)',
+  '统计口径：仅开始日期落在本月': 'Scope: starting in the month only',
+  ' 年 · 全年统计（含跨月事项；月度趋势按开始日期计入月份）':
+    ' · yearly stats (cross-month included; trend by start date)',
+  // 设置
+  '设置与任务一起保存在本插件的 data.json 中，会随 Obsidian 库同步。修改后所有已打开的月历 / 当日详情 / 月度统计视图会立即联动刷新。':
+    'Settings are stored in this plugin’s data.json together with your tasks and sync with the vault. Changes refresh every open view immediately.',
+  '常规': 'General',
+  '界面语言': 'Interface language',
+  '默认跟随 Obsidian 的系统语言；也可手动锁定为中文或英文':
+    'Follows Obsidian’s language by default; you can pin Chinese or English.',
+  '自动（跟随 Obsidian）': 'Auto (follow Obsidian)',
+  '中文': '中文',
+  'English': 'English',
+  '每周起始日': 'First day of week',
+  '月视图第一列是周一还是周日': 'Whether the month grid starts on Monday or Sunday',
+  '周一': 'Monday',
+  '周日': 'Sunday',
+  '打开插件时的默认视图': 'Default view when opened',
+  '新建事项的默认象限': 'Default quadrant for new tasks',
+  '显示': 'Display',
+  '显示已完成的事项': 'Show completed tasks',
+  '关闭后，月历与当日详情中隐藏已勾选项（月度统计始终按全部事项计算）':
+    'When off, checked items are hidden in the month and day views (stats always count everything).',
+  '月历每格最多显示': 'Max items per day cell',
+  '超出的单日事项折叠为「+ 还有 N 项」，点击可进入当日详情':
+    'Overflow collapses into “+ N more”; click it to open the day view.',
+  '在月历上显示节假日与节气': 'Show holidays & solar terms on the calendar',
+  '显示中国法定节假日（含调休上班）与二十四节气':
+    'Show Chinese statutory holidays (incl. makeup workdays) and the 24 solar terms.',
+  '统计': 'Statistics',
+  '月度统计口径': 'Monthly stats scope',
+  '「与本月有交集」会把跨月事项也算进本月；「仅开始于本月」只统计开始日期落在本月的事项':
+    '“Overlapping” counts cross-month tasks into this month; “Starting in” only counts tasks that start here.',
+  '与本月有交集（含跨月）': 'Overlapping the month (incl. cross-month)',
+  '仅开始于本月': 'Starting in the month only',
+  '四象限名称与配色': 'Quadrant names & colors',
+  '默认与日记模板一致（红 / 绿 / 黄 / 蓝）。改名或改色后，月历横条、当日卡片、月度统计里的标签同步变化。':
+    'Defaults match the diary template (red / green / yellow / blue). Renaming or recoloring updates bars, cards and stats.',
+  '的显示名称与颜色': ' display name and color',
+  '名称': 'Name',
+  '选择颜色': 'Pick a color',
+  '数据': 'Data',
+  '导出任务数据': 'Export tasks',
+  '把当前全部任务以 JSON 复制到剪贴板，便于备份':
+    'Copy all tasks as JSON to the clipboard for backup.',
+  '复制 JSON': 'Copy JSON',
+  '复制失败：': 'Copy failed: ',
+  '已复制 ': 'Copied ',
+  ' 条任务到剪贴板': ' tasks to clipboard',
+  '清空所有事项': 'Clear all tasks',
+  '不可撤销。建议先用上方「复制 JSON」备份。':
+    'Irreversible. Back up with “Copy JSON” first.',
+  '清空全部': 'Clear all',
+  '确定清空全部 ': 'Clear all ',
+  ' 条事项？此操作不可撤销。': ' tasks? This cannot be undone.',
+  '已清空所有事项': 'All tasks cleared',
+  '确定删除事项「': 'Delete “',
+  '」？': '”?',
+  '请填写事项标题': 'Please enter a title',
+  '事项已删除': 'Task deleted',
+  // 节假日
+  '元旦': 'New Year',
+  '春节': 'Spring Festival',
+  '清明节': 'Qingming',
+  '劳动节': 'Labour Day',
+  '端午节': 'Dragon Boat',
+  '中秋节': 'Mid-Autumn',
+  '国庆节': 'National Day',
+  '清明节、劳动节': 'Qingming / Labour',
+  '休': 'Off',
+  '调休上班': 'Work',
+};
+
+let UI_LANG = 'zh';
+
+function obsidianLang() {
+  let l = '';
+  try { l = window.localStorage.getItem('language') || ''; } catch (e) { /* noop */ }
+  if (!l) { try { l = (window.i18next && window.i18next.language) || ''; } catch (e) { /* noop */ } }
+  if (!l) { try { l = document.documentElement.lang || ''; } catch (e) { /* noop */ } }
+  if (!l) { try { l = navigator.language || ''; } catch (e) { /* noop */ } }
+  return String(l || 'zh').toLowerCase();
+}
+function resolveLang(pref) {
+  if (pref === 'zh' || pref === 'en') return pref;
+  return obsidianLang().indexOf('zh') === 0 ? 'zh' : 'en';
+}
+const EN_KEYS = Object.keys(EN).sort((a, b) => b.length - a.length);
+
+// 翻译任意文案：整串命中优先，其次按最长词条做词内替换
+function t(s) {
+  if (UI_LANG !== 'en') return s;
+  const str = String(s);
+  if (EN[str] !== undefined) return EN[str];
+  let out = str;
+  for (let i = 0; i < EN_KEYS.length; i++) {
+    const k = EN_KEYS[i];
+    if (out.indexOf(k) >= 0) out = out.split(k).join(EN[k]);
+  }
+  return out;
+}
+
+// 用户内容（任务标题、备注、象限名…）不参与自动翻译
+const LOCALIZE_SKIP = [
+  'qt-chip-txt', 'qt-bar-txt', 'qt-task-title', 'qt-task-note', 'qt-gi-title',
+  'qt-group-head', 'qt-pick-txt', 'qt-quad-title', 'qt-banner-date', 'qt-daynum',
+  'qt-title', 'qt-drag-tip', 'qt-input', 'qt-review-input', 'qt-quickadd-quad',
+];
+
+function localize(root) {
+  if (!root || UI_LANG !== 'en') return;
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  const nodes = [];
+  while (walker.nextNode()) nodes.push(walker.currentNode);
+  nodes.forEach(n => {
+    const s = n.nodeValue;
+    if (!s || !/[\u4e00-\u9fa5]/.test(s)) return;
+    let p = n.parentNode;
+    while (p && p !== root) {
+      if (p.classList) {
+        for (let i = 0; i < LOCALIZE_SKIP.length; i++) {
+          if (p.classList.contains(LOCALIZE_SKIP[i])) return;
+        }
+      }
+      p = p.parentNode;
+    }
+    const out = t(s);
+    if (out !== s) n.nodeValue = out;
+  });
+}
+
+/* ============================================================
+   节假日 / 二十四节气
+   ------------------------------------------------------------
+   · 节气用太阳视黄经实时推算（不依赖任何在线接口，任意年份可用）
+   · 法定节假日按国务院办公厅通知内置（2025–2027），含调休上班日
+   ============================================================ */
+
+const SOLAR_TERMS = [
+  '小寒', '大寒', '立春', '雨水', '惊蛰', '春分', '清明', '谷雨', '立夏', '小满', '芒种', '夏至',
+  '小暑', '大暑', '立秋', '处暑', '白露', '秋分', '寒露', '霜降', '立冬', '小雪', '大雪', '冬至',
+];
+// 节气对应的太阳黄经（小寒=285°，每节气 +15°）
+const TERM_LON = 285;
+
+const FEST_FIXED = {
+  '01-01': '元旦', '02-14': '情人节', '03-08': '妇女节', '03-12': '植树节',
+  '04-01': '愚人节', '05-01': '劳动节', '05-04': '青年节', '06-01': '儿童节',
+  '07-01': '建党节', '08-01': '建军节', '09-10': '教师节', '10-01': '国庆节',
+  '12-24': '平安夜', '12-25': '圣诞节',
+};
+
+// 国务院办公厅《关于×年部分节假日安排的通知》
+const HOLIDAYS = {
+  2025: [
+    { name: '元旦', from: '2025-01-01', to: '2025-01-01' },
+    { name: '春节', from: '2025-01-28', to: '2025-02-04' },
+    { name: '清明节', from: '2025-04-04', to: '2025-04-06' },
+    { name: '劳动节', from: '2025-05-01', to: '2025-05-05' },
+    { name: '端午节', from: '2025-05-31', to: '2025-06-02' },
+    { name: '国庆节、中秋节', from: '2025-10-01', to: '2025-10-08' },
+  ],
+  2026: [
+    { name: '元旦', from: '2026-01-01', to: '2026-01-03' },
+    { name: '春节', from: '2026-02-15', to: '2026-02-23' },
+    { name: '清明节', from: '2026-04-04', to: '2026-04-06' },
+    { name: '劳动节', from: '2026-05-01', to: '2026-05-05' },
+    { name: '端午节', from: '2026-06-19', to: '2026-06-21' },
+    { name: '中秋节', from: '2026-09-25', to: '2026-09-27' },
+    { name: '国庆节', from: '2026-10-01', to: '2026-10-07' },
+  ],
+  2027: [
+    { name: '元旦', from: '2027-01-01', to: '2027-01-03' },
+    { name: '春节', from: '2027-02-05', to: '2027-02-13' },
+    { name: '清明节', from: '2027-04-03', to: '2027-04-05' },
+    { name: '劳动节', from: '2027-05-01', to: '2027-05-05' },
+    { name: '端午节', from: '2027-06-09', to: '2027-06-09' },
+    { name: '中秋节', from: '2027-09-15', to: '2027-09-15' },
+    { name: '国庆节', from: '2027-10-01', to: '2027-10-07' },
+  ],
+};
+
+// 调休上班日
+const WORKDAYS = {
+  2025: ['2025-01-26', '2025-02-08', '2025-04-27', '2025-09-28', '2025-10-11'],
+  2026: ['2026-01-04', '2026-02-14', '2026-02-28', '2026-05-09', '2026-09-20', '2026-10-10'],
+  2027: ['2027-01-31', '2027-02-14', '2027-05-08', '2027-09-26', '2027-10-09'],
+};
+
+function rad(d) { return d * Math.PI / 180; }
+
+// 太阳视黄经（Meeus 低精度公式，误差约 0.01°）
+function sunLongitude(jd) {
+  const T = (jd - 2451545.0) / 36525;
+  const L0 = 280.46646 + 36000.76983 * T + 0.0003032 * T * T;
+  const M = 357.52911 + 35999.05029 * T - 0.0001537 * T * T;
+  const Mr = rad(M);
+  const C = (1.914602 - 0.004817 * T - 0.000014 * T * T) * Math.sin(Mr)
+    + (0.019993 - 0.000101 * T) * Math.sin(2 * Mr)
+    + 0.000289 * Math.sin(3 * Mr);
+  const omega = 125.04 - 1934.136 * T;
+  const lambda = L0 + C - 0.00569 - 0.00478 * Math.sin(rad(omega));
+  return ((lambda % 360) + 360) % 360;
+}
+
+// 某年第 m 月第 idx 个节气（0=前一个，1=后一个）在北京时间的日期
+function solarTermDate(y, m, idx) {
+  const target = ((TERM_LON + (m - 1) * 30 + idx * 15) % 360 + 360) % 360;
+  const guess = Date.UTC(y, m - 1, idx ? 21 : 6) / 86400000 + 2440587.5;
+  let jd = guess;
+  for (let i = 0; i < 8; i++) {
+    const lon = sunLongitude(jd);
+    let diff = ((lon - target + 540) % 360) - 180;
+    if (Math.abs(diff) < 1e-6) break;
+    jd -= diff * 365.2422 / 360;
+  }
+  const ms = (jd - 2440587.5) * 86400000 + 8 * 3600000; // 转北京时间
+  const d = new Date(ms);
+  return new Date(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
+}
+
+const _marksCache = {};
+
+// 某年所有标记：{ 'YYYY-MM-DD': [{ text, kind }] }，kind = off | work | term | fest
+function yearMarks(y) {
+  if (_marksCache[y]) return _marksCache[y];
+  const map = {};
+  const add = (date, text, kind) => {
+    if (!date) return;
+    const arr = map[date] || (map[date] = []);
+    // 同一天同名只保留优先级更高的一条（避免「元旦」既算节日又算放假）
+    if (!arr.some(x => x.text === text)) arr.push({ text, kind });
+  };
+  // 法定节假日：首日给节日名，其余标「休」
+  (HOLIDAYS[y] || []).forEach(h => {
+    let d = h.from;
+    let first = true;
+    let guard = 0;
+    while (d <= h.to && guard++ < 60) {
+      add(d, first ? h.name : '休', first ? 'off' : 'off-soft');
+      first = false;
+      d = addDays(d, 1);
+    }
+  });
+  (WORKDAYS[y] || []).forEach(d => add(d, '调休上班', 'work'));
+  // 节气
+  for (let m = 1; m <= 12; m++) {
+    for (let i = 0; i < 2; i++) {
+      const d = solarTermDate(y, m, i);
+      if (!d || isNaN(d.getTime())) continue;
+      add(fmtDate(d), SOLAR_TERMS[(m - 1) * 2 + i], 'term');
+    }
+  }
+  // 公历固定节日
+  Object.keys(FEST_FIXED).forEach(md => add(y + '-' + md, FEST_FIXED[md], 'fest'));
+  // 排序：节假日 > 调休 > 节气 > 节日
+  const order = { off: 0, 'off-soft': 1, work: 2, term: 3, fest: 4 };
+  Object.keys(map).forEach(k => map[k].sort((a, b) => order[a.kind] - order[b.kind]));
+  _marksCache[y] = map;
+  return map;
+}
+
+function dayMarks(date) {
+  if (!date) return [];
+  const m = yearMarks(Number(String(date).slice(0, 4)));
+  return m[date] || [];
+}
+// 日期格/详情页顶部展示的一行文字
+function marksText(date) {
+  return dayMarks(date).map(x => x.text).join(' · ');
+}
+
+/* ---------------- 插件主体 ---------------- */
+
+module.exports = class QuadrantTodoPlugin extends Plugin {
+  async onload() {
+    const saved = await this.loadData();
+    this.data = Object.assign({ tasks: [], settings: null, reviews: {} }, saved || {});
+    this.data.tasks = Array.isArray(this.data.tasks)
+      ? this.data.tasks.map(normTask).filter(Boolean) : [];
+    this.data.settings = normSettings(this.data.settings);
+    if (!this.data.reviews || typeof this.data.reviews !== 'object' || Array.isArray(this.data.reviews)) {
+      this.data.reviews = {};
+    }
+    UI_LANG = resolveLang(this.data.settings.uiLang);
+    // 库内数据文件优先：插件重装 / 换设备后仍可自动读回原有事项
+    await this.loadVaultData();
+    UI_LANG = resolveLang(this.data.settings.uiLang);
+
+    this.registerView(VIEW_TYPE, leaf => new QuadrantTodoView(leaf, this));
+    this.addSettingTab(new QTSettingTab(this.app, this));
+
+    this.addRibbonIcon('calendar-days', PLUGIN_NAME, () => this.activateView());
+    this.addCommand({
+      id: 'open-quadrant-todo', name: (UI_LANG === 'en' ? 'Open ' : '打开 ') + PLUGIN_NAME,
+      callback: () => this.activateView(),
+    });
+    this.addCommand({
+      id: 'open-quadrant-todo-daily-note', name: t('打开今日详情笔记'),
+      callback: () => this.openDailyNote(today()),
+    });
+    this.addCommand({
+      id: 'new-quadrant-todo-task', name: t('新建四象限任务'),
+      callback: async () => {
+        await this.activateView();
+        const leaf = this.app.workspace.getLeavesOfType(VIEW_TYPE)[0];
+        if (leaf && leaf.view) leaf.view.openTaskModal(null, { start: today(), end: today() });
+      },
+    });
+  }
+
+  onunload() { /* 视图由 Obsidian 自行清理 */ }
+
+  async persist() {
+    await this.saveData(this.data);
+    await this.writeVaultData();
+    this.notifyAll();
+  }
+
+  // 只落盘、不重绘：用于复盘等输入场景，避免输入框失焦
+  async saveQuiet() {
+    await this.saveData(this.data);
+    await this.writeVaultData();
+  }
+
+  /* ---------------- 库内本地数据文件 ----------------
+   * 数据与笔记都放在 Vault 里（不是插件目录里的 data.json），
+   * 这样把插件上传到社区插件库、在别的设备/库重新安装后，
+   * 只要库里有这个文件，onload 就能自动读回全部事项、复盘与设置。
+   * ------------------------------------------------ */
+  dataPath() {
+    return cleanVaultFile(this.data.settings.dataFile, 'json');
+  }
+
+  // 串行写队列：并发 persist 时，旧快照不会后写覆盖新数据
+  writeVaultData() {
+    this._writeChain = (this._writeChain || Promise.resolve())
+      .then(() => this._writeVaultDataNow())
+      .catch(() => {});
+    return this._writeChain;
+  }
+
+  async _writeVaultDataNow() {
+    // payload 在「真正写入时」才取，保证写进去的永远是最新数据
+    const path = this.dataPath();
+    const payload = JSON.stringify({
+      version: 1, updatedAt: Date.now(),
+      tasks: this.data.tasks, settings: this.data.settings, reviews: this.data.reviews,
+    }, null, 2);
+    try {
+      const parts = path.split('/'); parts.pop();
+      await this.ensureFolder(parts.join('/'));
+      let f = this.app.vault.getAbstractFileByPath(path);
+      if (!f) f = await this.app.vault.create(path, payload);
+      else if (await this.app.vault.read(f) !== payload) await this.app.vault.modify(f, payload);
+      return f;
+    } catch (e) {
+      new Notice(PLUGIN_NAME + ': 写入本地数据失败 ' + path + ' — ' + (e && e.message || e));
+      return null;
+    }
+  }
+
+  // 返回 true 表示确实从库内文件读到了数据
+  async loadVaultData() {
+    const path = this.dataPath();
+    let f = null, raw = '';
+    try {
+      f = this.app.vault.getAbstractFileByPath(path);
+      if (f) raw = await this.app.vault.read(f);
+    } catch (e) { /* 读不到就走迁移分支 */ }
+    if (!f || !raw) {
+      // 首次安装：把插件目录 data.json 里的现有数据迁移成库内文件
+      await this.writeVaultData();
+      return false;
+    }
+    try {
+      const parsed = parseVaultJson(raw);
+      const d = parsed.data;
+      if (!d || typeof d !== 'object' || !Array.isArray(d.tasks)) return false;
+      if (parsed.repaired) {
+        new Notice(PLUGIN_NAME + ': 本地数据文件有 Git 冲突标记，已按本地版本读取。请在 Git 中合并后再改动事项，避免覆盖另一端的数据');
+      }
+      this.data.tasks = d.tasks.map(normTask).filter(Boolean);
+      this.data.settings = normSettings(d.settings);
+      this.data.reviews = (d.reviews && typeof d.reviews === 'object' && !Array.isArray(d.reviews))
+        ? d.reviews : {};
+      await this.saveData(this.data);   // 同步插件目录缓存，保证下次启动兜底
+      return true;
+    } catch (e) {
+      new Notice(PLUGIN_NAME + ': 本地数据文件解析失败，已保留原数据 — ' + (e && e.message || e));
+      return false;
+    }
+  }
+
+  async reloadVaultData() {
+    const ok = await this.loadVaultData();
+    UI_LANG = resolveLang(this.data.settings.uiLang);
+    this.notifyAll();
+    new Notice(ok ? PLUGIN_NAME + ': 已从本地数据文件重新载入' : PLUGIN_NAME + ': 已把当前数据写入本地文件');
+    return ok;
+  }
+
+  // 从每日详情笔记（托管区块里的 - [ ] / - [x]）反向导入事项
+  async importFromDailyNotes() {
+    const folder = cleanVaultFolder(this.data.settings.dailyFolder);
+    let dir = null;
+    try { dir = this.app.vault.getAbstractFileByPath(folder); } catch (e) { /* noop */ }
+    const files = dir && Array.isArray(dir.children)
+      ? dir.children.filter(x => /\.md$/i.test(x.path || x.name || '')) : [];
+    let added = 0;
+    for (const f of files) {
+      const m = /(^|\/)(\d{4}-\d{2}-\d{2})\.md$/i.exec(f.path || f.name || '');
+      if (!m) continue;
+      const date = m[2];
+      let text = '';
+      try { text = await this.app.vault.read(f); } catch (e) { continue; }
+      const b = /<!-- qt-daily:start -->([\s\S]*?)<!-- qt-daily:end -->/.exec(text);
+      if (!b) continue;
+      let q = 0;
+      b[1].split('\n').forEach(line => {
+        const h = /^###\s+\S+\s+Q([1-4])/.exec(line.trim());
+        if (h) { q = Number(h[1]); return; }
+        const tm = /^\s*-\s+\[([ xX])\]\s+(.+)$/.exec(line);
+        if (!tm || !q) return;
+        const title = tm[2].trim();
+        if (!title || title === '（无）' || title === '(none)') return;
+        if (this.data.tasks.some(t => t.title === title && t.start === date && t.end === date)) return;
+        this.data.tasks.push({
+          id: uid(), title, quadrant: q, start: date, end: date,
+          note: '', done: tm[1].toLowerCase() === 'x', createdAt: Date.now(),
+        });
+        added++;
+      });
+    }
+    if (added) await this.persist();
+    new Notice(PLUGIN_NAME + ': 从每日详情笔记导入 ' + added + ' 条事项');
+    return added;
+  }
+
+  /* ---------------- 每日详情笔记 ----------------
+   * 每个日期一个 .md 文件，放在设置里指定的库内目录。
+   * 只接管 <!-- qt-daily:start --> … <!-- qt-daily:end --> 之间的区块，
+   * 用户在笔记里写的其它内容不会被覆盖。
+   * ------------------------------------------------ */
+  dailyNotePath(date) {
+    const f = cleanVaultFolder(this.data.settings.dailyFolder);
+    return (f ? f + '/' : '') + date + '.md';
+  }
+
+  dailyBlock(date) {
+    const s = this.data.settings;
+    const quads = s.quads;
+    const all = this.data.tasks.filter(t =>
+      t.start && t.end && t.start <= date && t.end >= date);
+    const done = all.filter(t => t.done).length;
+    const mk = s.showHolidays === false ? '' : marksText(date);
+    const L = [];
+    L.push('<!-- qt-daily:start -->');
+    L.push('## ' + PLUGIN_NAME + ' · ' + date + (UI_LANG === 'en' ? ' ' : ' 周') + weekdayCn(date));
+    L.push('');
+    L.push('> [!summary] 当日概览');
+    L.push('> 共 ' + all.length + ' 项 · 已完成 ' + done + ' 项 · 完成率 ' +
+      (all.length ? Math.round(done / all.length * 100) : 0) + '%' +
+      (mk ? ' · ' + mk : ''));
+    L.push('');
+    quads.forEach(q => {
+      const items = all.filter(t => t.quadrant === q.id)
+        .sort((a, b) => Number(a.done) - Number(b.done) || a.createdAt - b.createdAt);
+      L.push('### ' + q.emoji + ' Q' + q.id + ' · ' + q.name + '（' + q.axis + '）[' + items.length + ']');
+      L.push('');
+      if (!items.length) L.push('- （无）');
+      items.forEach(t => {
+        L.push('- [' + (t.done ? 'x' : ' ') + '] ' + t.title);
+        const meta = [];
+        if (t.start !== t.end) meta.push(t.start + ' → ' + t.end);
+        if (t.note) meta.push(t.note.replace(/\n/g, ' '));
+        if (meta.length) L.push('    - ' + meta.join(' · '));
+      });
+      L.push('');
+    });
+    const r = this.data.reviews[date];
+    L.push('### 📝 今日复盘');
+    L.push('');
+    if (r && (r.score || r.good || r.bad || r.next)) {
+      L.push('**完成度**：' + '★'.repeat(Number(r.score) || 0) +
+        '☆'.repeat(5 - (Number(r.score) || 0)) + '  ' + (Number(r.score) || 0) + '/5');
+      L.push('');
+      [['做得好', r.good], ['待改进', r.bad], ['明日重点', r.next]].forEach(pair => {
+        if (pair[1]) L.push('**' + pair[0] + '**：' + String(pair[1]).replace(/\n/g, ' / '));
+      });
+    } else {
+      L.push('- （未填写复盘）');
+    }
+    L.push('');
+    L.push('<!-- qt-daily:end -->');
+    return L.join('\n');
+  }
+
+  async ensureFolder(folder) {
+    if (!folder) return;
+    const parts = folder.split('/').filter(Boolean);
+    let cur = '';
+    for (const part of parts) {
+      cur = cur ? cur + '/' + part : part;
+      let exists = null;
+      try { exists = this.app.vault.getAbstractFileByPath(cur); } catch (e) { /* noop */ }
+      if (!exists) {
+        try { await this.app.vault.createFolder(cur); } catch (e) { /* 已存在则忽略 */ }
+      }
+    }
+  }
+
+  // 新建或更新某一天的笔记；已有笔记只替换托管区块
+  async syncDailyNote(date) {
+    const path = this.dailyNotePath(date);
+    const block = this.dailyBlock(date);
+    const START = '<!-- qt-daily:start -->', END = '<!-- qt-daily:end -->';
+    try {
+      await this.ensureFolder(cleanVaultFolder(this.data.settings.dailyFolder));
+      let file = this.app.vault.getAbstractFileByPath(path);
+      if (!file) {
+        const head = '---\ndate: ' + date + '\ntags: [quadrant-todo]\n---\n\n';
+        file = await this.app.vault.create(path, head + block + '\n');
+        return file;
+      }
+      const old = await this.app.vault.read(file);
+      if (old.indexOf(START) >= 0 && old.indexOf(END) >= 0) {
+        const next = old.replace(/<!-- qt-daily:start -->[\s\S]*?<!-- qt-daily:end -->/, block);
+        if (next !== old) await this.app.vault.modify(file, next);
+      } else {
+        await this.app.vault.modify(file, old.replace(/\s*$/, '') + '\n\n' + block + '\n');
+      }
+      return file;
+    } catch (e) {
+      new Notice(PLUGIN_NAME + ': 写入每日详情失败 ' + path + ' — ' + (e && e.message || e));
+      return null;
+    }
+  }
+
+  // 给所有已有事项 / 复盘的日期批量补建笔记（设置页按钮用）
+  async syncAllDailyNotes() {
+    const dates = new Set(Object.keys(this.data.reviews || {}));
+    this.data.tasks.forEach(t => {
+      if (!t.start || !t.end) return;
+      let d = t.start, guard = 0;
+      while (d <= t.end && guard++ < 400) { dates.add(d); d = addDays(d, 1); }
+    });
+    let n = 0;
+    for (const d of Array.from(dates).sort()) {
+      if (await this.syncDailyNote(d)) n++;
+    }
+    new Notice(PLUGIN_NAME + ': 已同步 ' + n + ' 天的详情笔记');
+    return n;
+  }
+
+  async openDailyNote(date) {
+    const file = await this.syncDailyNote(date);
+    if (!file) return;
+    try {
+      const ws = this.app.workspace;
+      const leaf = ws.getLeaf('tab');
+      if (leaf && typeof leaf.openFile === 'function') await leaf.openFile(file);
+      else await ws.openLinkText(this.dailyNotePath(date), '', true);
+    } catch (e) {
+      new Notice(PLUGIN_NAME + ': 无法打开笔记 — ' + (e && e.message || e));
+    }
+  }
+
+  // 联动核心：数据变化后重绘所有已打开的视图（保留各自 state）
+  notifyAll() {
+    const leaves = this.app.workspace.getLeavesOfType(VIEW_TYPE) || [];
+    for (const leaf of leaves) {
+      const v = leaf.view;
+      if (v && typeof v.refresh === 'function') v.refresh();
+    }
+  }
+
+  async activateView() {
+    const ws = this.app.workspace;
+    let leaf = ws.getLeavesOfType(VIEW_TYPE)[0];
+    if (!leaf) {
+      let n;
+      try { n = ws.getLeaf('tab'); } catch (e) { n = ws.getLeaf(true); }
+      if (!n) return;
+      await n.setViewState({ type: VIEW_TYPE, active: true });
+      leaf = n;
+    }
+    ws.revealLeaf(leaf);
+  }
+
+  quadByKey(key) {
+    return this.data.settings.quads.find(q => q.key === key) || this.data.settings.quads[1];
+  }
+  quadById(id) {
+    return this.data.settings.quads.find(q => q.id === Number(id)) || this.data.settings.quads[1];
+  }
+
+  // 把自定义象限配色写到指定容器，视图与弹窗共用（弹窗不在视图 DOM 内）
+  applyQuadColors(target) {
+    if (!target) return;
+    this.data.settings.quads.forEach(q => {
+      target.style.setProperty('--qt-' + q.key, q.color);
+      target.style.setProperty('--qt-' + q.key + '-soft', hexToRgba(q.color, 0.16));
+    });
+  }
+};
+
+/* ---------------- 任务编辑弹窗 ---------------- */
+
+class QTTaskModal extends Modal {
+  constructor(app, plugin, existing, defaults) {
+    super(app);
+    this.plugin = plugin;
+    this.existing = existing || null;
+    const s = plugin.data.settings;
+    this.draft = Object.assign({
+      title: '', quadrant: s.defaultQuadrant,
+      start: today(), end: today(), note: '', done: false,
+    }, existing ? Object.assign({}, existing) : {}, defaults || {});
+    this.draft.quadrant = Number(this.draft.quadrant) || s.defaultQuadrant;
+  }
+
+  onOpen() {
+    this.titleEl.textContent = this.existing ? '编辑事项' : '新建事项';
+    const c = this.contentEl;
+    c.innerHTML = '';
+    c.classList.add('qt-modal');
+    this.plugin.applyQuadColors(c);
+
+    const field = (label, node) => {
+      const w = el('div', 'qt-field');
+      w.appendChild(el('label', 'qt-label', label));
+      w.appendChild(node);
+      c.appendChild(w);
+      return w;
+    };
+
+    // 标题
+    const title = el('input', 'qt-input');
+    title.type = 'text';
+    title.placeholder = '要做什么？';
+    title.value = this.draft.title || '';
+    field('事项标题', title);
+    setTimeout(() => title.focus(), 30);
+
+    // 四象限级别（必选）
+    const picker = el('div', 'qt-picker');
+    const opts = [];
+    this.plugin.data.settings.quads.forEach(q => {
+      const b = el('button', 'qt-pick qt-' + q.key);
+      b.type = 'button';
+      b.appendChild(el('span', 'qt-pick-emoji', q.emoji));
+      const tx = el('span', 'qt-pick-txt');
+      tx.appendChild(el('strong', null, 'Q' + q.id + ' ' + q.name));
+      tx.appendChild(el('small', null, q.axis));
+      b.appendChild(tx);
+      b.addEventListener('click', () => {
+        this.draft.quadrant = q.id;
+        opts.forEach(o => o.classList.remove('is-active'));
+        b.classList.add('is-active');
+      });
+      if (q.id === this.draft.quadrant) b.classList.add('is-active');
+      opts.push(b);
+      picker.appendChild(b);
+    });
+    field('四象限级别（必选）', picker);
+
+    // 起止日期（留空 = 未安排，会停在下方的收件箱里）
+    const row = el('div', 'qt-row');
+    const sIn = el('input', 'qt-input'); sIn.type = 'date'; sIn.value = this.draft.start || '';
+    const eIn = el('input', 'qt-input'); eIn.type = 'date'; eIn.value = this.draft.end || '';
+    const sWrap = el('div', 'qt-col'); sWrap.appendChild(el('small', 'qt-sub', '开始')); sWrap.appendChild(sIn);
+    const eWrap = el('div', 'qt-col'); eWrap.appendChild(el('small', 'qt-sub', '结束（同开始=单日）')); eWrap.appendChild(eIn);
+    row.appendChild(sWrap); row.appendChild(eWrap);
+    field('起止日期（留空＝未安排；结束晚于开始即在月历上显示横条）', row);
+
+    const hint = el('div', 'qt-hint', '');
+    c.appendChild(hint);
+    const quickRow = el('div', 'qt-hint-row');
+    const quick = el('button', 'qt-btn qt-btn-sm', '留空＝未安排');
+    quick.type = 'button';
+    quick.addEventListener('click', () => { sIn.value = ''; eIn.value = ''; refreshHint(); });
+    quickRow.appendChild(quick);
+    c.appendChild(quickRow);
+    const refreshHint = () => {
+      if (!sIn.value) {
+        hint.textContent = '未安排 · 事项会停在下方的「未安排」区，拖到日历上即可排期';
+        return;
+      }
+      const n = diffDays(sIn.value, eIn.value || sIn.value);
+      hint.textContent = n > 0
+        ? '跨 ' + (n + 1) + ' 天 · 将在月历中以横条显示'
+        : (n === 0 ? '单日事项 · 显示在该日期格内' : '结束早于开始，保存时会自动交换');
+    };
+    sIn.addEventListener('change', refreshHint);
+    eIn.addEventListener('change', refreshHint);
+    refreshHint();
+
+    // 备注
+    const note = el('textarea', 'qt-input qt-textarea');
+    note.placeholder = '备注（可选）';
+    note.value = this.draft.note || '';
+    field('备注', note);
+
+    // 按钮
+    const actions = el('div', 'qt-actions');
+    if (this.existing) {
+      const del = el('button', 'qt-btn qt-btn-danger', '删除');
+      del.type = 'button';
+      del.addEventListener('click', () => {
+        if (!confirm('确定删除事项「' + this.existing.title + '」？')) return;
+        const arr = this.plugin.data.tasks;
+        const i = arr.findIndex(t => t.id === this.existing.id);
+        if (i >= 0) arr.splice(i, 1);
+        this.plugin.persist();
+        this.close();
+        new Notice('事项已删除');
+      });
+      actions.appendChild(del);
+    }
+    actions.appendChild(el('span', 'qt-spacer'));
+    const cancel = el('button', 'qt-btn', '取消');
+    cancel.type = 'button';
+    cancel.addEventListener('click', () => this.close());
+    actions.appendChild(cancel);
+    const save = el('button', 'qt-btn qt-btn-primary', '保存');
+    save.type = 'button';
+    save.addEventListener('click', () => this.commit(title, sIn, eIn, note));
+    actions.appendChild(save);
+    c.appendChild(actions);
+
+    title.addEventListener('keydown', e => {
+      if (e.key === 'Enter') this.commit(title, sIn, eIn, note);
+    });
+  }
+
+  commit(title, sIn, eIn, note) {
+    const t = title.value.trim();
+    if (!t) { new Notice('请填写事项标题'); title.focus(); return; }
+    let start = String(sIn.value || '').trim();
+    let end = String(eIn.value || '').trim();
+    if (!start) {
+      start = ''; end = '';                 // 未安排
+    } else {
+      if (!end) end = start;
+      if (end < start) { const tmp = start; start = end; end = tmp; }
+    }
+    const patch = {
+      title: t, quadrant: Number(this.draft.quadrant) || 2,
+      start, end, note: note.value.trim(), done: !!this.draft.done,
+    };
+    if (this.existing) {
+      Object.assign(this.existing, patch);
+    } else {
+      this.plugin.data.tasks.push(Object.assign({ id: uid(), createdAt: Date.now() }, patch));
+    }
+    this.plugin.persist();
+    this.close();
+  }
+
+  onClose() { this.contentEl.innerHTML = ''; }
+}
+
+/* ---------------- 主视图 ---------------- */
+
+class QuadrantTodoView extends ItemView {
+  constructor(leaf, plugin) {
+    super(leaf);
+    this.plugin = plugin;
+    const n = new Date();
+    this.state = {
+      year: n.getFullYear(), month: n.getMonth() + 1,
+      date: today(), mode: plugin.data.settings.defaultView || 'month',
+    };
+  }
+  getViewType() { return VIEW_TYPE; }
+  getDisplayText() { return PLUGIN_NAME; }
+  getIcon() { return 'calendar-days'; }
+  async onOpen() { this.render(); }
+  async onClose() { }
+
+  refresh() { this.render(); }
+
+  render() {
+    const root = this.contentEl;
+    root.innerHTML = '';
+    root.classList.add('qt-root');
+    this.applyColors(root);
+    root.appendChild(this.buildToolbar());
+    if (this.state.mode === 'month') root.appendChild(this.buildMonth());
+    else if (this.state.mode === 'day') root.appendChild(this.buildDay());
+    else if (this.state.mode === 'stats') root.appendChild(this.buildStats());
+    else root.appendChild(this.buildYear());
+    localize(root);
+    if (this._focusQuickAdd) {
+      this._focusQuickAdd = false;
+      const inp = root.querySelector ? root.querySelector('.qt-quickadd-input') : null;
+      if (inp && typeof inp.focus === 'function') {
+        inp.focus();
+        try { const n = String(inp.value || '').length; inp.setSelectionRange(n, n); } catch (e) { /* noop */ }
+      }
+    }
+    // 当日详情打开/刷新时，把当天内容同步到库内的每日笔记
+    if (this.state.mode === 'day' && this.plugin.data.settings.autoSyncDaily) {
+      this.plugin.syncDailyNote(this.state.date);
+    }
+  }
+
+  applyColors(root) {
+    this.plugin.applyQuadColors(root);
+  }
+
+  setMode(mode) {
+    if (mode === 'day' && !this.state.date) this.state.date = today();
+    this.state.mode = mode;
+    this.render();
+  }
+
+  shift(delta) {
+    if (this.state.mode === 'year') {
+      this.state.year += delta;
+      this.render();
+      return;
+    }
+    if (this.state.mode === 'day') {
+      this.state.date = addDays(this.state.date, delta);
+      const d = parseDate(this.state.date);
+      this.state.year = d.getFullYear(); this.state.month = d.getMonth() + 1;
+    } else {
+      let m = this.state.month + delta, y = this.state.year;
+      if (m < 1) { m = 12; y--; }
+      if (m > 12) { m = 1; y++; }
+      this.state.year = y; this.state.month = m;
+    }
+    this.render();
+  }
+
+  goToday() {
+    const d = new Date();
+    this.state.year = d.getFullYear();
+    this.state.month = d.getMonth() + 1;
+    this.state.date = today();
+    this.render();
+  }
+
+  gotoDay(date) {
+    this.state.date = date;
+    const d = parseDate(date);
+    this.state.year = d.getFullYear(); this.state.month = d.getMonth() + 1;
+    this.state.mode = 'day';
+    this.render();
+  }
+
+  visibleTasks() {
+    const s = this.plugin.data.settings;
+    return this.plugin.data.tasks.filter(t => s.showCompleted || !t.done);
+  }
+  tasksOn(date) {
+    return this.visibleTasks().filter(t =>
+      t.start && t.end && t.start <= date && t.end >= date);
+  }
+  tasksInMonth() {
+    const { year: y, month: m } = this.state;
+    const ms = monthStart(y, m), me = monthEnd(y, m);
+    const scope = this.plugin.data.settings.statsScope;
+    return this.plugin.data.tasks.filter(t => t.start && t.end && (
+      scope === 'startInMonth' ? (t.start >= ms && t.start <= me) : (t.start <= me && t.end >= ms)
+    ));
+  }
+
+  openTaskModal(existing, defaults) {
+    new QTTaskModal(this.app, this.plugin, existing, defaults || {}).open();
+  }
+  toggleDone(task, ev) {
+    if (ev) ev.stopPropagation();
+    task.done = !task.done;
+    this.plugin.persist();
+  }
+
+  /* ---- 工具条 ---- */
+  buildToolbar() {
+    const bar = el('div', 'qt-toolbar');
+    const row = el('div', 'qt-toolbar-row');
+
+    const prev = el('button', 'qt-nav', '‹');
+    prev.type = 'button'; prev.title = '上一个';
+    prev.addEventListener('click', () => this.shift(-1));
+    const next = el('button', 'qt-nav', '›');
+    next.type = 'button'; next.title = '下一个';
+    next.addEventListener('click', () => this.shift(1));
+
+    const title = el('span', 'qt-title');
+    if (this.state.mode === 'day') {
+      title.textContent = this.state.date +
+        (UI_LANG === 'en' ? ' ' : ' 周') + weekdayCn(this.state.date);
+    } else if (this.state.mode === 'year') {
+      title.textContent = UI_LANG === 'en' ? String(this.state.year) : this.state.year + ' 年';
+    } else {
+      title.textContent = monthLabel(this.state.year, this.state.month);
+    }
+
+    const todayBtn = el('button', 'qt-btn qt-btn-sm', '今天');
+    todayBtn.type = 'button';
+    todayBtn.addEventListener('click', () => this.goToday());
+
+    row.appendChild(prev); row.appendChild(title); row.appendChild(next); row.appendChild(todayBtn);
+    row.appendChild(el('span', 'qt-spacer'));
+
+    const tabs = el('div', 'qt-tabs');
+    [['month', '月视图'], ['day', '当日详情'], ['stats', '月度统计'], ['year', '年度统计']].forEach(([m, label]) => {
+      const b = el('button', 'qt-tab' + (this.state.mode === m ? ' is-active' : ''), label);
+      b.type = 'button';
+      b.addEventListener('click', () => this.setMode(m));
+      tabs.appendChild(b);
+    });
+    row.appendChild(tabs);
+
+    const add = el('button', 'qt-btn qt-btn-primary', '+ 新建事项');
+    add.type = 'button';
+    add.addEventListener('click', () => {
+      const d = this.state.mode === 'day' ? this.state.date : today();
+      this.openTaskModal(null, { start: d, end: d });
+    });
+    row.appendChild(add);
+    bar.appendChild(row);
+
+    const hint = el('div', 'qt-toolbar-hint');
+    hint.textContent = '点日期数字进入当日详情 · 点格子右上角 + 新建 · 事项可直接拖动改期，横条拖两端改时长 · 拖到下方「未安排」可取消排期 · 任一处修改，月历与详情实时联动';
+    bar.appendChild(hint);
+    return bar;
+  }
+
+  /* ---- 月视图 ---- */
+  buildMonth() {
+    const s = this.plugin.data.settings;
+    const wrap = el('div', 'qt-month');
+
+    const names = ['日', '一', '二', '三', '四', '五', '六'];
+    const head = el('div', 'qt-weekhead');
+    for (let i = 0; i < 7; i++) {
+      head.appendChild(el('div', 'qt-wh', '周' + names[(s.weekStart + i) % 7]));
+    }
+    wrap.appendChild(head);
+
+    const weeks = buildWeeks(this.state.year, this.state.month, s.weekStart);
+    const ym = this.state.year + '-' + pad(this.state.month);
+    const todayStr = today();
+    const all = this.visibleTasks();
+    // 未安排（无日期）事项不进月历，停在下方的收件箱里
+    const singles = all.filter(t => t.start && t.end && t.start === t.end);
+    const spanning = all.filter(t => t.start && t.end && t.start !== t.end);
+
+    weeks.forEach(week => {
+      const block = el('div', 'qt-week');
+
+      /* 1. 计算本周跨天分段 + 泳道 */
+      const segs = [];
+      spanning.forEach(t => {
+        const ws = week[0], we = week[6];
+        const a = t.start > ws ? t.start : ws;
+        const b = t.end < we ? t.end : we;
+        if (a > b) return;
+        const colStart = week.indexOf(a) + 1;
+        const span = diffDays(a, b) + 1;
+        if (colStart < 1 || span < 1) return;
+        segs.push({ t, colStart, span, cutL: t.start < a, cutR: t.end > b });
+      });
+      segs.sort((x, y) => x.colStart - y.colStart || y.span - x.span);
+      const lanes = [];
+      segs.forEach(sg => {
+        let r = 0;
+        while (lanes[r] !== undefined && lanes[r] > sg.colStart) r++;
+        lanes[r] = sg.colStart + sg.span;
+        sg.row = r + 1;
+      });
+      const laneCount = lanes.length;
+      const dayRow = 1; // 横条与日期格共用同一网格行，横条靠 margin-top 分层
+
+      /* 2. 横条与日期格放在【同一个 7 列、同一行】网格里，
+         横条直接盖在日期格上方，不再另起一行；用 margin-top 分泳道。
+         视觉上就是横铺在月历表格上的甘特条，列位仍严格对齐。 */
+      block.style.gridTemplateColumns = 'repeat(7, minmax(0, 1fr))';
+      block.style.gridTemplateRows = 'auto';
+
+      /* 3. 日期格：为横条预留顶部空间，避免遮住日期数字和单日事项 */
+      const cells = [];
+      week.forEach((date, i) => {
+        const cell = el('div', 'qt-day' +
+          (date.startsWith(ym) ? '' : ' is-other') +
+          (date === todayStr ? ' is-today' : ''));
+        cell.dataset.date = date;
+        cell.style.gridColumn = String(i + 1);
+        cell.style.gridRow = String(dayRow);
+        if (laneCount > 0) cell.style.paddingTop = (laneCount * 23 + 3) + 'px';
+
+        const head2 = el('div', 'qt-day-head');
+        const num = el('span', 'qt-daynum', String(parseDate(date).getDate()));
+        num.title = '打开当日详情（' + date + '）';
+        num.addEventListener('click', () => this.gotoDay(date));
+        const plus = el('button', 'qt-plus', '+');
+        plus.type = 'button'; plus.title = '在这天新建事项';
+        plus.addEventListener('click', () => this.openTaskModal(null, { start: date, end: date }));
+        head2.appendChild(num); head2.appendChild(plus);
+        cell.appendChild(head2);
+
+        // 节假日 / 节气（最多显示两个：放假状态优先，其次是节气或节日）
+        const marks = s.showHolidays === false ? [] : dayMarks(date);
+        if (marks.length) {
+          const mk = el('div', 'qt-fest qt-fest-' + marks[0].kind,
+            marks.slice(0, 2).map(x => x.text).join(' · '));
+          mk.title = marks.map(x => x.text).join(' · ');
+          cell.appendChild(mk);
+          if (marks.some(x => x.kind === 'off' || x.kind === 'off-soft')) cell.classList.add('is-off');
+          if (marks.some(x => x.kind === 'work')) cell.classList.add('is-work');
+        }
+
+        const list = el('div', 'qt-day-list');
+        const items = singles.filter(t => t.start === date)
+          .sort((a, b) => Number(a.done) - Number(b.done) || a.createdAt - b.createdAt);
+        const lim = s.maxPerCell;
+        items.slice(0, lim).forEach(t => list.appendChild(this.chip(t)));
+        if (items.length > lim) {
+          const more = el('div', 'qt-more', '+ 还有 ' + (items.length - lim) + ' 项');
+          more.addEventListener('click', () => this.gotoDay(date));
+          list.appendChild(more);
+        }
+        cell.appendChild(list);
+        cell.addEventListener('dblclick', ev => {
+          if (ev.target === cell || ev.target === list || ev.target === head2) {
+            this.openTaskModal(null, { start: date, end: date });
+          }
+        });
+        cells.push(cell);
+        block.appendChild(cell);
+      });
+
+      /* 4. 跨天横条（同一网格、可拖动 / 可拉伸） */
+      segs.forEach(sg => {
+        const q = this.plugin.quadById(sg.t.quadrant);
+        const bar = el('div', 'qt-bar qt-' + q.key + (sg.t.done ? ' is-done' : '') +
+          (sg.cutL ? ' cut-l' : '') + (sg.cutR ? ' cut-r' : ''));
+        bar.style.gridColumn = sg.colStart + ' / span ' + sg.span;
+        bar.style.gridRow = String(dayRow);          // 与日期格同一行，覆盖在表格上
+        bar.style.alignSelf = 'start';
+        bar.style.marginTop = ((sg.row - 1) * 23 + 3) + 'px';
+        bar.style.zIndex = String(3 + sg.row);
+        const cb = el('input', 'qt-cb');
+        cb.type = 'checkbox'; cb.checked = !!sg.t.done; cb.title = '标记完成';
+        cb.addEventListener('click', ev => this.toggleDone(sg.t, ev));
+        bar.appendChild(cb);
+        bar.appendChild(el('span', 'qt-bar-txt',
+          (sg.cutL ? '◀ ' : '') + sg.t.title + (sg.cutR ? ' ▶' : '')));
+        // 只有真实端点才给拉伸手柄，避免误改被周边界截断的事项
+        if (!sg.cutL) bar.appendChild(el('div', 'qt-bar-h h-l', ''));
+        if (!sg.cutR) bar.appendChild(el('div', 'qt-bar-h h-r', ''));
+        bar.title = sg.t.title + '｜' + sg.t.start + ' → ' + sg.t.end + '｜Q' + q.id + ' ' + q.name +
+          '\n左右拖动改日期 · 拖两端改时长 · 点击编辑';
+
+        // 悬停时高亮它覆盖的日期格，直观确认「对齐了哪几天」
+        bar.addEventListener('pointerenter', () => {
+          for (let k = sg.colStart - 1; k < sg.colStart - 1 + sg.span; k++) {
+            if (cells[k]) cells[k].classList.add('is-span');
+          }
+        });
+        bar.addEventListener('pointerleave', () => {
+          cells.forEach(c => c.classList.remove('is-span'));
+        });
+        this.bindBarDrag(bar, sg, block);
+        bar.addEventListener('click', ev => {
+          if (ev.target.tagName === 'INPUT' ||
+              (ev.target.classList && ev.target.classList.contains('qt-bar-h'))) return;
+          if (bar.dataset.dragged === '1') { bar.dataset.dragged = '0'; return; }
+          this.openTaskModal(sg.t);
+        });
+        block.appendChild(bar);
+      });
+
+      wrap.appendChild(block);
+    });
+
+    // 图例
+    const legend = el('div', 'qt-legend');
+    s.quads.forEach(q => {
+      const i = el('span', 'qt-lg qt-' + q.key);
+      i.appendChild(el('i', 'qt-dot'));
+      i.appendChild(el('span', null, q.emoji + ' Q' + q.id + ' ' + q.name));
+      legend.appendChild(i);
+    });
+    wrap.appendChild(legend);
+
+    // 日历下方：未安排事项收件箱
+    wrap.appendChild(this.buildBacklog());
+    return wrap;
+  }
+
+  chip(t) {
+    const q = this.plugin.quadById(t.quadrant);
+    const c = el('div', 'qt-chip qt-' + q.key + (t.done ? ' is-done' : ''));
+    const cb = el('input', 'qt-cb');
+    cb.type = 'checkbox'; cb.checked = !!t.done; cb.title = '标记完成';
+    cb.addEventListener('click', ev => this.toggleDone(t, ev));
+    c.appendChild(cb);
+    c.appendChild(el('span', 'qt-chip-txt', t.title));
+    c.title = t.title + '\nQ' + q.id + ' ' + q.name + '｜' +
+      (t.start ? (t.start + (t.end !== t.start ? ' → ' + t.end : '')) : '未安排') +
+      '\n拖动可改期 · 点击编辑';
+    this.bindChipDrag(c, t);
+    c.addEventListener('click', ev => {
+      if (ev.target === cb) return;
+      if (c.dataset.dragged === '1') { c.dataset.dragged = '0'; return; }
+      this.openTaskModal(t);
+    });
+    return c;
+  }
+
+  /* ---------------- 拖动排期 ---------------- */
+
+  // 找出指针下最近的日期格 / 收件箱
+  dropTarget(x, y) {
+    const list = document.elementsFromPoint
+      ? document.elementsFromPoint(x, y)
+      : [document.elementFromPoint(x, y)];
+    for (let i = 0; i < list.length; i++) {
+      const e = list[i];
+      if (!e || !e.closest) continue;
+      const box = e.closest('.qt-backlog');
+      if (box) return { kind: 'backlog', node: box };
+      const day = e.closest('.qt-day');
+      if (day && day.dataset.date) return { kind: 'day', node: day, date: day.dataset.date };
+    }
+    return null;
+  }
+
+  dragTip(text, x, y) {
+    let tip = document.querySelector('.qt-drag-tip');
+    if (!tip) { tip = el('div', 'qt-drag-tip'); document.body.appendChild(tip); }
+    tip.textContent = text;
+    tip.style.left = (x + 14) + 'px';
+    tip.style.top = (y - 30) + 'px';
+  }
+  killTip() { const t = document.querySelector('.qt-drag-tip'); if (t) t.remove(); }
+
+  // 单日事项 / 未安排事项：拖到日期格排期，拖回收件箱取消排期
+  bindChipDrag(chip, task) {
+    let st = null;
+    chip.addEventListener('pointerdown', ev => {
+      if (ev.button !== 0) return;
+      if (ev.target && ev.target.tagName === 'INPUT') return;
+      st = { x: ev.clientX, y: ev.clientY, id: ev.pointerId, moved: false, ghost: null, target: null };
+      try { chip.setPointerCapture(ev.pointerId); } catch (e) { /* noop */ }
+    });
+    chip.addEventListener('pointermove', ev => {
+      if (!st || ev.pointerId !== st.id) return;
+      const dx = ev.clientX - st.x, dy = ev.clientY - st.y;
+      if (!st.moved) {
+        if (Math.sqrt(dx * dx + dy * dy) < 5) return;
+        st.moved = true;
+        const r = chip.getBoundingClientRect();
+        const g = chip.cloneNode(true);
+        g.classList.add('qt-drag-ghost');
+        g.style.width = r.width + 'px';
+        document.body.appendChild(g);
+        st.ghost = g;
+        chip.classList.add('is-dragging');
+        ev.preventDefault();
+      }
+      st.ghost.style.left = (ev.clientX + 10) + 'px';
+      st.ghost.style.top = (ev.clientY - 12) + 'px';
+      const hit = this.dropTarget(ev.clientX, ev.clientY);
+      const node = hit && hit.node;
+      if (st.target && st.target !== node) st.target.classList.remove('is-drop');
+      st.target = node;
+      if (node) node.classList.add('is-drop');
+      this.dragTip(hit
+        ? (hit.kind === 'backlog' ? '取消排期 → 未安排' : '排到 ' + hit.date)
+        : '拖到日历日期或下方收件箱', ev.clientX, ev.clientY);
+    });
+    const end = ev => {
+      if (!st || ev.pointerId !== st.id) return;
+      const s2 = st; st = null;
+      if (s2.ghost) s2.ghost.remove();
+      chip.classList.remove('is-dragging');
+      if (s2.target) s2.target.classList.remove('is-drop');
+      this.killTip();
+      if (!s2.moved) return;
+      chip.dataset.dragged = '1';
+      const hit = this.dropTarget(ev.clientX, ev.clientY);
+      if (!hit) return;
+      if (hit.kind === 'backlog') {
+        if (task.start) { task.start = ''; task.end = ''; this.plugin.persist(); }
+      } else if (hit.date !== task.start || task.end !== task.start) {
+        task.start = hit.date; task.end = hit.date;
+        this.plugin.persist();
+      }
+    };
+    chip.addEventListener('pointerup', end);
+    chip.addEventListener('pointercancel', end);
+  }
+
+  // 跨天横条：整体平移改期 / 拖左右端点改时长 / 拖到收件箱取消排期
+  bindBarDrag(bar, sg, block) {
+    const task = sg.t;
+    bar.addEventListener('pointerdown', ev => {
+      if (ev.button !== 0) return;
+      if (ev.target && ev.target.tagName === 'INPUT') return;
+      const isHandle = ev.target && ev.target.classList &&
+        ev.target.classList.contains('qt-bar-h');
+      const mode = isHandle
+        ? (ev.target.classList.contains('h-l') ? 'l' : 'r')
+        : 'move';
+
+      ev.preventDefault(); ev.stopPropagation();
+      const rects = Array.prototype.slice.call(block.querySelectorAll('.qt-day'))
+        .map(c => c.getBoundingClientRect());
+      const pitch = rects.length > 1
+        ? (rects[1].left - rects[0].left)
+        : (rects[0] ? rects[0].width + 4 : 100);
+      const x0 = ev.clientX;
+      const w0 = bar.getBoundingClientRect().width;
+      const dur = diffDays(task.start, task.end);
+      const grab = this.dropTarget(ev.clientX, ev.clientY);
+      const grabDate = grab && grab.kind === 'day' ? grab.date : '';
+      let d = 0, moved = false;
+
+      bar.classList.add('is-dragging');
+      bar.style.pointerEvents = 'none';   // 让指针能命中下方的日期格
+
+      const onMove = e => {
+        if (Math.abs(e.clientX - x0) > 3) moved = true;
+        const hit = this.dropTarget(e.clientX, e.clientY);
+        if (mode === 'move' && grabDate && hit && hit.kind === 'day') {
+          d = diffDays(grabDate, hit.date);
+        } else {
+          d = Math.round((e.clientX - x0) / pitch);
+        }
+        if (mode === 'move') {
+          bar.style.transform = 'translateX(' + (d * pitch) + 'px)';
+          this.dragTip(addDays(task.start, d) + ' → ' + addDays(task.end, d), e.clientX, e.clientY);
+        } else if (mode === 'r') {
+          const dd = Math.max(-dur, d);
+          bar.style.width = Math.max(pitch - 6, w0 + dd * pitch) + 'px';
+          this.dragTip('结束 → ' + addDays(task.start, dur + dd), e.clientX, e.clientY);
+        } else {
+          const dd = Math.min(dur, d);
+          bar.style.transform = 'translateX(' + (dd * pitch) + 'px)';
+          bar.style.width = Math.max(pitch - 6, w0 - dd * pitch) + 'px';
+          this.dragTip('开始 → ' + addDays(task.start, dd), e.clientX, e.clientY);
+        }
+      };
+      const finish = e => {
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', finish);
+        window.removeEventListener('pointercancel', finish);
+        this.killTip();
+        bar.classList.remove('is-dragging');
+        bar.style.pointerEvents = '';
+        bar.style.transform = '';
+        bar.style.width = '';
+        if (!moved) return;
+        bar.dataset.dragged = '1';
+        const hit = this.dropTarget(e.clientX, e.clientY);
+        if (hit && hit.kind === 'backlog') {
+          task.start = ''; task.end = '';
+          this.plugin.persist();
+          return;
+        }
+        if (mode === 'move') {
+          if (!d) return;
+          task.start = addDays(task.start, d);
+          task.end = addDays(task.end, d);
+        } else if (mode === 'r') {
+          const dd = Math.max(-dur, d);
+          if (!dd) return;
+          task.end = addDays(task.start, dur + dd);
+        } else {
+          const dd = Math.min(dur, d);
+          if (!dd) return;
+          task.start = addDays(task.start, dd);
+        }
+        if (task.end < task.start) task.end = task.start;
+        this.plugin.persist();
+      };
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', finish);
+      window.addEventListener('pointercancel', finish);
+    });
+  }
+
+  /* ---- 未安排事项收件箱（日历下方） ---- */
+  buildBacklog() {
+    const items = this.visibleTasks().filter(t => !t.start || !t.end);
+    const box = el('div', 'qt-backlog');
+    const hd = el('div', 'qt-backlog-head');
+    hd.appendChild(el('span', 'qt-backlog-title', '📥 未安排（' + items.length + '）'));
+    hd.appendChild(el('span', 'qt-backlog-hint', '拖到上方日历任意日期即可排期；日历里的事项拖回这里可取消排期'));
+    const add = el('button', 'qt-plus qt-plus-lg', '+');
+    add.type = 'button'; add.title = '新建未安排事项';
+    add.addEventListener('click', () => this.openTaskModal(null, { start: '', end: '' }));
+    hd.appendChild(add);
+    box.appendChild(hd);
+
+    // 内联新建：输入 → 回车/点「添加」直接落成未安排事项，可连续录入
+    box.appendChild(this.buildQuickAdd(this.plugin.data.settings));
+
+    const list = el('div', 'qt-backlog-list');
+    if (!items.length) {
+      list.appendChild(el('div', 'qt-empty', '暂无未安排事项 · 在下方输入框回车添加，或把日历里的事项拖到这里'));
+    }
+    items.sort((a, b) => Number(a.done) - Number(b.done) || a.quadrant - b.quadrant || a.createdAt - b.createdAt)
+      .forEach(t => list.appendChild(this.chip(t)));
+    box.appendChild(list);
+    return box;
+  }
+
+  /* ---- 收件箱内联新建行 ---- */
+  buildQuickAdd(s) {
+    const en = UI_LANG === 'en';
+    const row = el('div', 'qt-quickadd');
+
+    const input = el('input', 'qt-input qt-quickadd-input');
+    input.type = 'text';
+    input.value = this._quickDraft || '';
+    input.placeholder = en
+      ? 'New task — press Enter to add to inbox…'
+      : '输入事项，回车加入未安排…';
+    input.setAttribute('aria-label', en ? 'New unscheduled task' : '新建未安排事项');
+
+    const quad = el('select', 'qt-quickadd-quad');
+    quad.title = en ? 'Quadrant level' : '四象限级别';
+    s.quads.forEach(q => {
+      const o = el('option', null, q.emoji + ' Q' + q.id + ' ' + q.name);
+      o.value = String(q.id);
+      quad.appendChild(o);
+    });
+    quad.value = String(this._quickQuadrant || s.defaultQuadrant);
+
+    const date = el('input', 'qt-input qt-quickadd-date');
+    date.type = 'date';
+    date.title = en
+      ? 'Optional: schedule right away (leave empty = inbox)'
+      : '可选：直接排到某天（留空＝未安排）';
+    date.setAttribute('aria-label', date.title);
+
+    const submit = el('button', 'qt-btn qt-btn-sm qt-btn-primary qt-quickadd-add', en ? 'Add' : '添加');
+    submit.type = 'button';
+    const more = el('button', 'qt-btn qt-btn-sm qt-quickadd-more', en ? 'Details' : '详细');
+    more.type = 'button';
+    more.title = en ? 'Open full editor (notes, multi-day…)' : '打开完整编辑（备注、跨天…）';
+
+    const commit = () => {
+      const title = String(input.value || '').trim();
+      if (!title) { input.focus(); return; }
+      const q = Number(quad.value) || s.defaultQuadrant;
+      const d = String(date.value || '').trim();
+      this.plugin.data.tasks.push({
+        id: uid(), createdAt: Date.now(), title, quadrant: q,
+        start: d, end: d, note: '', done: false,
+      });
+      this._quickDraft = '';
+      this._quickQuadrant = q;
+      input.value = '';
+      date.value = '';
+      this._focusQuickAdd = true;   // 重绘后把光标交还输入框，方便连续添加
+      this.plugin.persist();
+    };
+
+    input.addEventListener('input', () => { this._quickDraft = input.value; });
+    input.addEventListener('keydown', e => {
+      if (e.key === 'Enter') { e.preventDefault(); commit(); }
+      else if (e.key === 'Escape') { input.value = ''; this._quickDraft = ''; }
+    });
+    quad.addEventListener('change', () => { this._quickQuadrant = Number(quad.value); });
+    submit.addEventListener('click', commit);
+    more.addEventListener('click', () => this.openTaskModal(null, {
+      start: '', end: '', quadrant: Number(quad.value) || s.defaultQuadrant,
+    }));
+
+    row.appendChild(input);
+    row.appendChild(quad);
+    row.appendChild(date);
+    row.appendChild(submit);
+    row.appendChild(more);
+    return row;
+  }
+
+  /* ---- 当日复盘（跟着日期存，自动保存，不打断输入） ---- */
+  buildReview(date) {
+    const all = this.plugin.data.reviews;
+    const r = all[date] || (all[date] = { score: 0, good: '', bad: '', next: '', updatedAt: 0 });
+    const box = el('div', 'qt-review');
+    const hd = el('div', 'qt-review-head');
+    hd.appendChild(el('span', 'qt-review-title', '📝 今日复盘'));
+    hd.appendChild(el('span', 'qt-review-hint', '自动保存 · 仅属于 ' + date));
+    const status = el('span', 'qt-review-status', '已保存');
+    hd.appendChild(status);
+    box.appendChild(hd);
+
+    const scoreRow = el('div', 'qt-score-row');
+    scoreRow.appendChild(el('span', 'qt-score-label', '今日完成度'));
+    const stars = el('div', 'qt-stars');
+    for (let i = 1; i <= 5; i++) {
+      const b = el('button', 'qt-star' + (r.score >= i ? ' is-on' : ''), '★');
+      b.type = 'button'; b.title = i + ' / 5';
+      b.addEventListener('click', () => {
+        r.score = (r.score === i ? 0 : i);
+        r.updatedAt = Date.now();
+        this.plugin.persist();
+      });
+      stars.appendChild(b);
+    }
+    scoreRow.appendChild(stars);
+    scoreRow.appendChild(el('span', 'qt-score-txt', r.score ? r.score + ' / 5' : '未评分'));
+    box.appendChild(scoreRow);
+
+    const save = debounce(() => {
+      r.updatedAt = Date.now();
+      this.plugin.saveQuiet();           // 只落盘、不重绘，避免输入框失焦
+      if (this.plugin.data.settings.autoSyncDaily) this.plugin.syncDailyNote(date);
+      status.textContent = '已保存';
+    }, 400);
+    [['good', '✅ 做得好', '今天哪些事推进得不错？'],
+     ['bad', '🔧 待改进', '哪里卡住了、下次怎么避免？'],
+     ['next', '🎯 明日重点', '明天最重要的 1~3 件事']].forEach(([key, label, ph]) => {
+      const w = el('div', 'qt-review-field');
+      w.appendChild(el('label', 'qt-review-label', label));
+      const ta = el('textarea', 'qt-review-input');
+      ta.placeholder = ph;
+      ta.value = r[key] || '';
+      ta.addEventListener('input', () => {
+        r[key] = ta.value;
+        status.textContent = '输入中…';
+        save();
+      });
+      w.appendChild(ta);
+      box.appendChild(w);
+    });
+    return box;
+  }
+
+  /* ---- 年度统计 ---- */
+  tasksInYear(y) {
+    const ys = y + '-01-01', ye = y + '-12-31';
+    return this.plugin.data.tasks.filter(t =>
+      t.start && t.end && t.start <= ye && t.end >= ys);
+  }
+
+  buildYear() {
+    const y = this.state.year;
+    const quads = this.plugin.data.settings.quads;
+    const tasks = this.tasksInYear(y);
+    const wrap = el('div', 'qt-stats');
+
+    const done = tasks.filter(t => t.done).length;
+    const rate = tasks.length ? Math.round(done / tasks.length * 100) : 0;
+    const spanning = tasks.filter(t => t.start !== t.end).length;
+    const reviews = this.plugin.data.reviews || {};
+    const reviewDays = Object.keys(reviews).filter(d => {
+      if (!d.startsWith(String(y))) return false;
+      const r = reviews[d];
+      return r && (r.score || r.good || r.bad || r.next);
+    }).length;
+
+    wrap.appendChild(el('div', 'qt-stats-cap',
+      y + ' 年 · 全年统计（含跨月事项；月度趋势按开始日期计入月份）'));
+
+    const cards = el('div', 'qt-kpi');
+    [['事项总数', tasks.length, '项'], ['已完成', done, '项'],
+     ['完成率', rate, '%'], ['跨天事项', spanning, '项'],
+     ['复盘天数', reviewDays, '天']].forEach(([label, val, unit]) => {
+      const c = el('div', 'qt-kpi-card');
+      c.appendChild(el('div', 'qt-kpi-label', label));
+      const v = el('div', 'qt-kpi-val', String(val));
+      v.appendChild(el('small', null, ' ' + unit));
+      c.appendChild(v);
+      cards.appendChild(c);
+    });
+    wrap.appendChild(cards);
+
+    // 12 个月趋势（点某个月跳到该月统计）
+    wrap.appendChild(el('h3', 'qt-h3', '12 个月趋势（点柱子查看该月统计）'));
+    const months = [];
+    for (let m = 1; m <= 12; m++) {
+      const ms = y + '-' + pad(m) + '-01', me = monthEnd(y, m);
+      const mt = tasks.filter(t => t.start >= ms && t.start <= me);
+      months.push({ m, total: mt.length, done: mt.filter(t => t.done).length });
+    }
+    const max = Math.max(1, ...months.map(x => x.total));
+    const chart = el('div', 'qt-year-chart');
+    months.forEach(x => {
+      const col = el('div', 'qt-year-col');
+      col.title = x.m + ' 月：' + x.total + ' 项，已完成 ' + x.done + ' 项（点击查看该月）';
+      const bar = el('div', 'qt-year-bar');
+      bar.style.height = (x.total ? Math.max(6, Math.round(x.total / max * 100)) : 2) + 'px';
+      const fill = el('div', 'qt-year-done');
+      fill.style.height = (x.total ? Math.round(x.done / x.total * 100) : 0) + '%';
+      bar.appendChild(fill);
+      col.appendChild(bar);
+      col.appendChild(el('span', 'qt-year-num', String(x.total)));
+      col.appendChild(el('span', 'qt-year-lbl', String(x.m) + '月'));
+      col.addEventListener('click', () => {
+        this.state.month = x.m;
+        this.state.mode = 'stats';
+        this.render();
+      });
+      chart.appendChild(col);
+    });
+    wrap.appendChild(chart);
+
+    // 四象限汇总
+    wrap.appendChild(el('h3', 'qt-h3', '按四象限汇总（全年）'));
+    const grid = el('div', 'qt-sum-grid');
+    quads.forEach(q => {
+      const items = tasks.filter(t => t.quadrant === q.id);
+      const d = items.filter(t => t.done).length;
+      const r = items.length ? Math.round(d / items.length * 100) : 0;
+      const pct = tasks.length ? Math.round(items.length / tasks.length * 100) : 0;
+      const card = el('div', 'qt-sum qt-' + q.key);
+      const h = el('div', 'qt-sum-head');
+      h.appendChild(el('span', 'qt-quad-emoji', q.emoji));
+      h.appendChild(el('strong', null, 'Q' + q.id + ' ' + q.name));
+      h.appendChild(el('small', 'qt-sum-axis', q.axis));
+      card.appendChild(h);
+      const nums = el('div', 'qt-sum-nums');
+      nums.appendChild(el('span', null, '共 ' + items.length + ' 项'));
+      nums.appendChild(el('span', null, '完成 ' + d));
+      nums.appendChild(el('span', null, '完成率 ' + r + '%'));
+      card.appendChild(nums);
+      const track = el('div', 'qt-track');
+      const fill = el('div', 'qt-fill'); fill.style.width = pct + '%';
+      track.appendChild(fill);
+      card.appendChild(track);
+      card.appendChild(el('div', 'qt-sum-pct', '占全年 ' + pct + '%'));
+      grid.appendChild(card);
+    });
+    wrap.appendChild(grid);
+
+    // 月度 × 象限分布表
+    wrap.appendChild(el('h3', 'qt-h3', '月度 × 象限分布'));
+    const table = el('table', 'qt-table');
+    const thead = el('thead');
+    const tr = el('tr');
+    ['月份'].concat(quads.map(q => 'Q' + q.id)).concat(['合计', '已完成', '完成率', '复盘'])
+      .forEach(h => tr.appendChild(el('th', null, h)));
+    thead.appendChild(tr); table.appendChild(thead);
+    const tbody = el('tbody');
+    months.forEach(x => {
+      const row = el('tr');
+      row.appendChild(el('td', null, x.m + ' 月'));
+      quads.forEach(q => {
+        const ms = y + '-' + pad(x.m) + '-01', me = monthEnd(y, x.m);
+        const n = tasks.filter(t => t.quadrant === q.id && t.start >= ms && t.start <= me).length;
+        row.appendChild(el('td', null, String(n)));
+      });
+      const rd = Object.keys(reviews).filter(d => {
+        if (!d.startsWith(y + '-' + pad(x.m))) return false;
+        const r = reviews[d];
+        return r && (r.score || r.good || r.bad || r.next);
+      }).length;
+      const rr = x.total ? Math.round(x.done / x.total * 100) : 0;
+      [x.total, x.done, rr + '%', rd + ' 天'].forEach(v => row.appendChild(el('td', null, String(v))));
+      tbody.appendChild(row);
+    });
+    const total = el('tr', 'qt-total');
+    total.appendChild(el('td', null, '合计'));
+    quads.forEach(q => total.appendChild(el('td', null, String(tasks.filter(t => t.quadrant === q.id).length))));
+    [tasks.length, done, rate + '%', reviewDays + ' 天'].forEach(v => total.appendChild(el('td', null, String(v))));
+    tbody.appendChild(total);
+    table.appendChild(tbody);
+    wrap.appendChild(table);
+
+    // 全年事项清单
+    wrap.appendChild(el('h3', 'qt-h3', '全年事项（按象限分组）'));
+    const groups = el('div', 'qt-groups');
+    quads.forEach(q => {
+      const items = tasks.filter(t => t.quadrant === q.id)
+        .sort((a, b) => a.start.localeCompare(b.start) || a.createdAt - b.createdAt);
+      const g = el('div', 'qt-group qt-' + q.key);
+      g.appendChild(el('div', 'qt-group-head', q.emoji + ' Q' + q.id + ' ' + q.name + '　(' + items.length + ')'));
+      if (!items.length) g.appendChild(el('div', 'qt-empty', '无'));
+      items.forEach(t => {
+        const r = el('div', 'qt-group-item' + (t.done ? ' is-done' : ''));
+        const cb = el('input', 'qt-cb');
+        cb.type = 'checkbox'; cb.checked = !!t.done;
+        cb.addEventListener('click', ev => this.toggleDone(t, ev));
+        r.appendChild(cb);
+        r.appendChild(el('span', 'qt-gi-title', t.title));
+        r.appendChild(el('span', 'qt-gi-date', t.start === t.end ? t.start : t.start + ' → ' + t.end));
+        const edit = el('button', 'qt-edit', '✎');
+        edit.type = 'button'; edit.title = '编辑';
+        edit.addEventListener('click', () => this.openTaskModal(t));
+        r.appendChild(edit);
+        g.appendChild(r);
+      });
+      groups.appendChild(g);
+    });
+    wrap.appendChild(groups);
+    return wrap;
+  }
+
+  /* ---- 当日详情（四象限 2x2 分布） ---- */
+  buildDay() {
+    const s = this.plugin.data.settings;
+    const date = this.state.date;
+    const wrap = el('div', 'qt-dayview');
+    const list = this.tasksOn(date).sort((a, b) =>
+      Number(a.done) - Number(b.done) || a.quadrant - b.quadrant || a.createdAt - b.createdAt);
+
+    const banner = el('div', 'qt-banner');
+    banner.appendChild(el('span', 'qt-banner-date', date + '　周' + weekdayCn(date)));
+    banner.appendChild(el('span', 'qt-banner-sum',
+      '共 ' + list.length + ' 项 · 已完成 ' + list.filter(t => t.done).length + ' 项 · 跨天 ' + list.filter(t => t.end !== t.start).length + ' 项'));
+    const back = el('button', 'qt-btn qt-btn-sm', '← 返回月视图');
+    back.type = 'button';
+    back.addEventListener('click', () => this.setMode('month'));
+    banner.appendChild(back);
+    const note = el('button', 'qt-btn qt-btn-sm qt-daily-note', '📄 每日详情笔记');
+    note.type = 'button';
+    note.title = UI_LANG === 'en'
+      ? 'Open ' + date + '.md in “' + s.dailyFolder + '”'
+      : '在「' + s.dailyFolder + '」中打开 ' + date + '.md';
+    note.addEventListener('click', () => this.plugin.openDailyNote(date));
+    banner.appendChild(note);
+    const mk = s.showHolidays === false ? '' : marksText(date);
+    if (mk) banner.appendChild(el('span', 'qt-banner-fest', mk));
+    wrap.appendChild(banner);
+
+    // 轴标注
+    const axisTop = el('div', 'qt-axis-top');
+    axisTop.appendChild(el('span', null, '← 紧急　'));
+    axisTop.appendChild(el('span', null, '　不紧急 →'));
+    wrap.appendChild(axisTop);
+
+    const grid = el('div', 'qt-quad-grid');
+    [1, 2, 3, 4].forEach(id => {
+      const q = this.plugin.quadById(id);
+      const items = list.filter(t => t.quadrant === id);
+      const card = el('div', 'qt-quad qt-' + q.key);
+
+      const hd = el('div', 'qt-quad-head');
+      hd.appendChild(el('span', 'qt-quad-emoji', q.emoji));
+      const tt = el('div', 'qt-quad-title');
+      tt.appendChild(el('strong', null, 'Q' + q.id + ' · ' + q.name));
+      tt.appendChild(el('small', null, q.axis));
+      hd.appendChild(tt);
+      hd.appendChild(el('span', 'qt-quad-count', items.length + ' 项'));
+      const plus = el('button', 'qt-plus qt-plus-lg', '+');
+      plus.type = 'button'; plus.title = '在 ' + date + ' 新建 Q' + q.id + ' 事项';
+      plus.addEventListener('click', () => this.openTaskModal(null, { start: date, end: date, quadrant: id }));
+      hd.appendChild(plus);
+      card.appendChild(hd);
+
+      const body = el('div', 'qt-quad-body');
+      if (!items.length) body.appendChild(el('div', 'qt-empty', '暂无事项，点右上角 + 添加'));
+      items.forEach(t => {
+        const row = el('div', 'qt-task' + (t.done ? ' is-done' : ''));
+        const cb = el('input', 'qt-cb');
+        cb.type = 'checkbox'; cb.checked = !!t.done;
+        cb.addEventListener('click', ev => this.toggleDone(t, ev));
+        row.appendChild(cb);
+        const main = el('div', 'qt-task-main');
+        main.appendChild(el('div', 'qt-task-title', t.title));
+        const meta = el('div', 'qt-task-meta');
+        meta.appendChild(el('span', 'qt-badge', t.start === t.end ? '单日' : t.start + ' → ' + t.end));
+        if (t.note) meta.appendChild(el('span', 'qt-task-note', t.note));
+        main.appendChild(meta);
+        row.appendChild(main);
+        const edit = el('button', 'qt-edit', '✎');
+        edit.type = 'button'; edit.title = '编辑';
+        edit.addEventListener('click', () => this.openTaskModal(t));
+        row.appendChild(edit);
+        body.appendChild(row);
+      });
+      card.appendChild(body);
+      grid.appendChild(card);
+    });
+    wrap.appendChild(grid);
+
+    const axisLeft = el('div', 'qt-axis-left');
+    axisLeft.textContent = '↑ 重要　　↓ 不重要';
+    wrap.appendChild(axisLeft);
+
+    // 当天复盘（跟着日期存，自动保存）
+    wrap.appendChild(this.buildReview(date));
+    return wrap;
+  }
+
+  /* ---- 月度统计（按四象限汇总全部事项） ---- */
+  buildStats() {
+    const s = this.plugin.data.settings;
+    const tasks = this.tasksInMonth();
+    const wrap = el('div', 'qt-stats');
+    const done = tasks.filter(t => t.done).length;
+    const rate = tasks.length ? Math.round(done / tasks.length * 100) : 0;
+    const spanning = tasks.filter(t => t.start !== t.end).length;
+
+    const cap = el('div', 'qt-stats-cap',
+      monthLabel(this.state.year, this.state.month) + ' · ' +
+      (s.statsScope === 'overlap' ? '统计口径：与本月有交集（含跨月事项）' : '统计口径：仅开始日期落在本月'));
+    wrap.appendChild(cap);
+
+    // 总览卡
+    const cards = el('div', 'qt-kpi');
+    [['事项总数', tasks.length, '项'], ['已完成', done, '项'],
+     ['完成率', rate, '%'], ['跨天事项', spanning, '项']].forEach(([label, val, unit]) => {
+      const c = el('div', 'qt-kpi-card');
+      c.appendChild(el('div', 'qt-kpi-label', label));
+      const v = el('div', 'qt-kpi-val', String(val));
+      v.appendChild(el('small', null, ' ' + unit));
+      c.appendChild(v);
+      cards.appendChild(c);
+    });
+    wrap.appendChild(cards);
+
+    // 四象限汇总
+    wrap.appendChild(el('h3', 'qt-h3', '按四象限汇总'));
+    const grid = el('div', 'qt-sum-grid');
+    this.plugin.data.settings.quads.forEach(q => {
+      const items = tasks.filter(t => t.quadrant === q.id);
+      const d = items.filter(t => t.done).length;
+      const r = items.length ? Math.round(d / items.length * 100) : 0;
+      const pct = tasks.length ? Math.round(items.length / tasks.length * 100) : 0;
+      const card = el('div', 'qt-sum qt-' + q.key);
+      const hd = el('div', 'qt-sum-head');
+      hd.appendChild(el('span', 'qt-quad-emoji', q.emoji));
+      hd.appendChild(el('strong', null, 'Q' + q.id + ' ' + q.name));
+      hd.appendChild(el('small', 'qt-sum-axis', q.axis));
+      card.appendChild(hd);
+      const nums = el('div', 'qt-sum-nums');
+      nums.appendChild(el('span', null, '共 ' + items.length + ' 项'));
+      nums.appendChild(el('span', null, '完成 ' + d));
+      nums.appendChild(el('span', null, '完成率 ' + r + '%'));
+      card.appendChild(nums);
+      const track = el('div', 'qt-track');
+      const fill = el('div', 'qt-fill'); fill.style.width = pct + '%';
+      track.appendChild(fill);
+      card.appendChild(track);
+      card.appendChild(el('div', 'qt-sum-pct', '占本月 ' + pct + '%'));
+      grid.appendChild(card);
+    });
+    wrap.appendChild(grid);
+
+    // 汇总表
+    wrap.appendChild(el('h3', 'qt-h3', '汇总明细'));
+    const table = el('table', 'qt-table');
+    const thead = el('thead');
+    const tr = el('tr');
+    ['象限', '总数', '已完成', '未完成', '完成率', '占比'].forEach(h => tr.appendChild(el('th', null, h)));
+    thead.appendChild(tr); table.appendChild(thead);
+    const tbody = el('tbody');
+    this.plugin.data.settings.quads.forEach(q => {
+      const items = tasks.filter(t => t.quadrant === q.id);
+      const d = items.filter(t => t.done).length;
+      const r = items.length ? Math.round(d / items.length * 100) : 0;
+      const pct = tasks.length ? Math.round(items.length / tasks.length * 100) : 0;
+      const row = el('tr', 'qt-' + q.key);
+      row.appendChild(el('td', null, q.emoji + ' Q' + q.id + ' ' + q.name));
+      [items.length, d, items.length - d, r + '%', pct + '%'].forEach(v => row.appendChild(el('td', null, String(v))));
+      tbody.appendChild(row);
+    });
+    const total = el('tr', 'qt-total');
+    total.appendChild(el('td', null, '合计'));
+    [tasks.length, done, tasks.length - done, rate + '%', '100%'].forEach(v => total.appendChild(el('td', null, String(v))));
+    tbody.appendChild(total);
+    table.appendChild(tbody);
+    wrap.appendChild(table);
+
+    // 全部事项清单（按象限分组）
+    wrap.appendChild(el('h3', 'qt-h3', '当月全部事项（按象限分组）'));
+    const groups = el('div', 'qt-groups');
+    this.plugin.data.settings.quads.forEach(q => {
+      const items = tasks.filter(t => t.quadrant === q.id)
+        .sort((a, b) => a.start.localeCompare(b.start) || a.createdAt - b.createdAt);
+      const g = el('div', 'qt-group qt-' + q.key);
+      g.appendChild(el('div', 'qt-group-head', q.emoji + ' Q' + q.id + ' ' + q.name + '　(' + items.length + ')'));
+      if (!items.length) g.appendChild(el('div', 'qt-empty', '无'));
+      items.forEach(t => {
+        const r = el('div', 'qt-group-item' + (t.done ? ' is-done' : ''));
+        const cb = el('input', 'qt-cb');
+        cb.type = 'checkbox'; cb.checked = !!t.done;
+        cb.addEventListener('click', ev => this.toggleDone(t, ev));
+        r.appendChild(cb);
+        r.appendChild(el('span', 'qt-gi-title', t.title));
+        r.appendChild(el('span', 'qt-gi-date', t.start === t.end ? t.start : t.start + ' → ' + t.end));
+        const edit = el('button', 'qt-edit', '✎');
+        edit.type = 'button'; edit.title = '编辑';
+        edit.addEventListener('click', () => this.openTaskModal(t));
+        r.appendChild(edit);
+        g.appendChild(r);
+      });
+      groups.appendChild(g);
+    });
+    wrap.appendChild(groups);
+    return wrap;
+  }
+}
+
+/* ---------------- 设置界面 ---------------- */
+
+class QTSettingTab extends PluginSettingTab {
+  constructor(app, plugin) {
+    super(app, plugin);
+    this.plugin = plugin;
+  }
+  display() {
+    const c = this.containerEl;
+    c.innerHTML = '';
+    c.classList.add('qt-settings');
+    const s = this.plugin.data.settings;
+    UI_LANG = resolveLang(s.uiLang);      // 每次打开设置页都重新跟随系统
+    const saveSoon = debounce(() => this.plugin.persist(), 350);
+
+    c.appendChild(el('h2', null, PLUGIN_NAME + (UI_LANG === 'en' ? ' · Settings' : ' · 设置')));
+    c.appendChild(el('p', 'qt-set-desc', '设置与任务一起保存在本插件的 data.json 中，会随 Obsidian 库同步。修改后所有已打开的月历 / 当日详情 / 月度统计视图会立即联动刷新。'));
+
+    c.appendChild(el('h3', 'qt-h3', '常规'));
+
+    new Setting(c)
+      .setName('界面语言')
+      .setDesc('默认跟随 Obsidian 的系统语言；也可手动锁定为中文或英文')
+      .addDropdown(dd => dd
+        .addOption('auto', '自动（跟随 Obsidian）')
+        .addOption('zh', '中文')
+        .addOption('en', 'English')
+        .setValue(s.uiLang || 'auto')
+        .onChange(v => {
+          s.uiLang = v;
+          UI_LANG = resolveLang(v);
+          this.plugin.persist();
+          this.display();
+        }));
+
+    new Setting(c)
+      .setName('每周起始日')
+      .setDesc('月视图第一列是周一还是周日')
+      .addDropdown(dd => dd
+        .addOption('1', '周一').addOption('0', '周日')
+        .setValue(String(s.weekStart))
+        .onChange(v => { s.weekStart = Number(v); this.plugin.persist(); }));
+
+    new Setting(c)
+      .setName('打开插件时的默认视图')
+      .addDropdown(dd => dd
+        .addOption('month', '月视图').addOption('day', '当日详情')
+        .addOption('stats', '月度统计').addOption('year', '年度统计')
+        .setValue(s.defaultView)
+        .onChange(v => { s.defaultView = v; this.plugin.persist(); }));
+
+    new Setting(c)
+      .setName('新建事项的默认象限')
+      .addDropdown(dd => {
+        s.quads.forEach(q => dd.addOption(String(q.id), 'Q' + q.id + ' ' + q.name));
+        dd.setValue(String(s.defaultQuadrant));
+        dd.onChange(v => { s.defaultQuadrant = Number(v); this.plugin.persist(); });
+      });
+
+    c.appendChild(el('h3', 'qt-h3', '显示'));
+
+    new Setting(c)
+      .setName('显示已完成的事项')
+      .setDesc('关闭后，月历与当日详情中隐藏已勾选项（月度统计始终按全部事项计算）')
+      .addToggle(t => t.setValue(s.showCompleted)
+        .onChange(v => { s.showCompleted = v; this.plugin.persist(); }));
+
+    new Setting(c)
+      .setName('在月历上显示节假日与节气')
+      .setDesc('显示中国法定节假日（含调休上班）与二十四节气')
+      .addToggle(t => t.setValue(s.showHolidays !== false)
+        .onChange(v => { s.showHolidays = v; this.plugin.persist(); }));
+
+    new Setting(c)
+      .setName('月历每格最多显示')
+      .setDesc('超出的单日事项折叠为「+ 还有 N 项」，点击可进入当日详情')
+      .addSlider(sl => sl.setLimits(1, 8, 1).setValue(s.maxPerCell)
+        .setDynamicTooltip()
+        .onChange(v => { s.maxPerCell = v; saveSoon(); }));
+
+    c.appendChild(el('h3', 'qt-h3', '每日详情笔记'));
+    c.appendChild(el('p', 'qt-set-desc', '每天一个 Markdown 笔记，按四象限列出当天事项并附当日复盘。可写相对库根目录的路径；只更新笔记中由插件托管的区块，你手写的内容不会被覆盖。'));
+
+    new Setting(c)
+      .setName('存放文件夹')
+      .setDesc('相对 Obsidian 库根目录，支持多级目录；留空则放在库根目录')
+      .addText(tx => tx
+        .setPlaceholder('四象限计划/每日详情')
+        .setValue(s.dailyFolder)
+        .onChange(v => { s.dailyFolder = cleanVaultFolder(v); saveSoon(); }));
+
+    new Setting(c)
+      .setName('自动同步到笔记')
+      .setDesc('打开或刷新当日详情时自动写入 / 更新该日笔记；关闭后只能通过「📄 每日详情笔记」按钮手动生成')
+      .addToggle(tg => tg.setValue(s.autoSyncDaily !== false)
+        .onChange(v => { s.autoSyncDaily = v; this.plugin.persist(); }));
+
+    new Setting(c)
+      .setName('批量补建已有日期')
+      .setDesc('为所有已有事项和复盘记录的日期各生成一个笔记文件')
+      .addButton(btn => btn
+        .setButtonText('立即生成')
+        .onClick(() => { this.plugin.syncAllDailyNotes(); }));
+
+    c.appendChild(el('h3', 'qt-h3', '本地数据'));
+    c.appendChild(el('p', 'qt-set-desc', '任务、复盘与设置保存在 Vault 内的 JSON 文件里，不在插件目录中。把插件发布/重装到别的库后，只要把这个文件放进库里，打开插件就会自动读回数据。'));
+
+    new Setting(c)
+      .setName('数据文件')
+      .setDesc('相对库根目录的 .json 路径；修改后会自动把当前数据写入新位置')
+      .addText(tx => tx
+        .setPlaceholder('四象限计划/数据/quadrant-todo.json')
+        .setValue(s.dataFile)
+        .onChange(v => {
+          s.dataFile = cleanVaultFile(v, 'json');
+          saveSoon();
+        }));
+
+    new Setting(c)
+      .setName('重新载入 / 立即导出')
+      .setDesc('文件存在时以文件为准重新读取；不存在时把当前数据写进去')
+      .addButton(b => b.setButtonText('重新载入').onClick(async () => {
+        await this.plugin.reloadVaultData();
+        this.display();
+      }))
+      .addButton(b => b.setButtonText('导出到文件').onClick(() => {
+        this.plugin.writeVaultData();
+        new Notice(PLUGIN_NAME + ': 已导出到 ' + s.dataFile);
+      }));
+
+    new Setting(c)
+      .setName('从每日详情笔记导入')
+      .setDesc('扫描存放文件夹里的 YYYY-MM-DD.md，把托管区块中的任务反向导入（按日期+标题去重）')
+      .addButton(b => b.setButtonText('扫描并导入').onClick(() => {
+        this.plugin.importFromDailyNotes();
+      }));
+
+    c.appendChild(el('h3', 'qt-h3', '统计'));
+
+    new Setting(c)
+      .setName('月度统计口径')
+      .setDesc('「与本月有交集」会把跨月事项也算进本月；「仅开始于本月」只统计开始日期落在本月的事项')
+      .addDropdown(dd => dd
+        .addOption('overlap', '与本月有交集（含跨月）')
+        .addOption('startInMonth', '仅开始于本月')
+        .setValue(s.statsScope)
+        .onChange(v => { s.statsScope = v; this.plugin.persist(); }));
+
+    c.appendChild(el('h3', 'qt-h3', '四象限名称与配色'));
+    c.appendChild(el('p', 'qt-set-desc', '默认与日记模板一致（红 / 绿 / 黄 / 蓝）。改名或改色后，月历横条、当日卡片、月度统计里的标签同步变化。'));
+
+    s.quads.forEach((q, i) => {
+      const st = new Setting(c)
+        .setName('Q' + q.id + ' · ' + q.axis)
+        .setDesc('象限 ' + q.id + ' 的显示名称与颜色');
+
+      const name = el('input', 'qt-set-input');
+      name.type = 'text'; name.value = q.name; name.placeholder = '名称';
+      name.addEventListener('input', () => { q.name = name.value.trim() || ('Q' + q.id); saveSoon(); });
+      st.controlEl.appendChild(name);
+
+      const color = el('input', 'qt-set-color');
+      color.type = 'color'; color.value = q.color; color.title = '选择颜色';
+      color.addEventListener('input', () => { q.color = color.value; saveSoon(); });
+      st.controlEl.appendChild(color);
+    });
+
+    c.appendChild(el('h3', 'qt-h3', '数据'));
+
+    new Setting(c)
+      .setName('导出任务数据')
+      .setDesc('把当前全部任务以 JSON 复制到剪贴板，便于备份')
+      .addButton(b => b.setButtonText('复制 JSON').onClick(async () => {
+        try {
+          await navigator.clipboard.writeText(JSON.stringify(this.plugin.data.tasks, null, 2));
+          new Notice(t('已复制 ') + this.plugin.data.tasks.length + t(' 条任务到剪贴板'));
+        } catch (e) { new Notice(t('复制失败：') + e.message); }
+      }));
+
+    new Setting(c)
+      .setName('清空所有事项')
+      .setDesc('不可撤销。建议先用上方「复制 JSON」备份。')
+      .addButton(b => b.setButtonText('清空全部').setWarning().onClick(() => {
+        if (!confirm(t('确定清空全部 ') + this.plugin.data.tasks.length + t(' 条事项？此操作不可撤销。'))) return;
+        this.plugin.data.tasks = [];
+        this.plugin.persist();
+        this.display();
+        new Notice(t('已清空所有事项'));
+      }));
+
+    localize(c);
+  }
+}
