@@ -465,6 +465,7 @@ function t(s) {
   }
   return out;
 }
+const tr = (zh, en) => (UI_LANG === 'en' ? en : zh);
 
 // 用户内容（任务标题、备注、象限名…）不参与自动翻译
 const LOCALIZE_SKIP = [
@@ -867,21 +868,21 @@ module.exports = class QuadrantTodoPlugin extends Plugin {
     L.push('');
     L.push('> 🌱 ' + encouragementFor(date));
     L.push('');
-    L.push('> [!summary] 当日概览');
-    L.push('> 共 ' + all.length + ' 项 · 已完成 ' + done + ' 项 · 完成率 ' +
+    L.push('> [!summary] ' + tr('当日概览', 'Daily overview'));
+    L.push('> ' + (UI_LANG === 'en' ? 'Total ' + all.length + ' · Done ' + done + ' · Completion ' : '共 ' + all.length + ' 项 · 已完成 ' + done + ' 项 · 完成率 ') +
       (all.length ? Math.round(done / all.length * 100) : 0) + '%' +
       (mk ? ' · ' + mk : ''));
     L.push('');
     quads.forEach(q => {
       const items = all.filter(t => t.quadrant === q.id)
         .sort((a, b) => Number(a.done) - Number(b.done) || a.createdAt - b.createdAt);
-      L.push('### ' + q.emoji + ' Q' + q.id + ' · ' + q.name + '（' + q.axis + '）[' + items.length + ']');
+      L.push('### ' + q.emoji + ' Q' + q.id + ' · ' + q.name + (UI_LANG === 'en' ? ' (' + q.axis + ') ' : '（' + q.axis + '）') + '[' + items.length + ']');
       L.push('');
-      if (!items.length) L.push('- （无）');
+      if (!items.length) L.push('- ' + tr('（无）', '(None)'));
       items.forEach(t => {
         const clock = t.done && t.doneAt ? formatClock(t.doneAt) : '';
         L.push('- [' + (t.done ? 'x' : ' ') + '] ' + t.title +
-          (clock ? '（完成 ' + clock + '）' : ''));
+          (clock ? (UI_LANG === 'en' ? ' (done ' + clock + ')' : '（完成 ' + clock + '）') : ''));
         const meta = [];
         if (t.start !== t.end) meta.push(t.start + ' → ' + t.end);
         if (t.note) meta.push(t.note.replace(/\n/g, ' '));
@@ -890,17 +891,17 @@ module.exports = class QuadrantTodoPlugin extends Plugin {
       L.push('');
     });
     const r = this.data.reviews[date];
-    L.push('### 📝 今日复盘');
+    L.push('### 📝 ' + tr('今日复盘', 'Daily review'));
     L.push('');
     if (r && (r.score || r.good || r.bad || r.next)) {
-      L.push('**完成度**：' + '★'.repeat(Number(r.score) || 0) +
+      L.push('**' + tr('完成度', 'Rating') + '**：' + '★'.repeat(Number(r.score) || 0) +
         '☆'.repeat(5 - (Number(r.score) || 0)) + '  ' + (Number(r.score) || 0) + '/5');
       L.push('');
-      [['做得好', r.good], ['待改进', r.bad], ['明日重点', r.next]].forEach(pair => {
+      [[tr('做得好', 'What went well'), r.good], [tr('待改进', 'To improve'), r.bad], [tr('明日重点', 'Tomorrow'), r.next]].forEach(pair => {
         if (pair[1]) L.push('**' + pair[0] + '**：' + String(pair[1]).replace(/\n/g, ' / '));
       });
     } else {
-      L.push('- （未填写复盘）');
+      L.push('- ' + tr('（未填写复盘）', '(No review yet)'));
     }
     L.push('');
     L.push('<!-- qt-daily:end -->');
@@ -1046,7 +1047,7 @@ class QTTaskModal extends Modal {
   }
 
   onOpen() {
-    this.titleEl.textContent = this.existing ? '编辑事项' : '新建事项';
+    this.titleEl.textContent = this.existing ? tr('编辑事项', 'Edit task') : tr('新建事项', 'New task');
     const c = this.contentEl;
     c.innerHTML = '';
     c.classList.add('qt-modal');
@@ -1063,9 +1064,9 @@ class QTTaskModal extends Modal {
     // 标题
     const title = el('input', 'qt-input');
     title.type = 'text';
-    title.placeholder = '要做什么？';
+    title.placeholder = tr('要做什么？', 'What to do?');
     title.value = this.draft.title || '';
-    field('事项标题', title);
+    field(tr('事项标题', 'Title'), title);
     setTimeout(() => title.focus(), 30);
 
     // 四象限级别（必选）
@@ -1088,7 +1089,7 @@ class QTTaskModal extends Modal {
       opts.push(b);
       picker.appendChild(b);
     });
-    field('四象限级别（必选）', picker);
+    field(tr('四象限级别（必选）', 'Quadrant (required)'), picker);
 
     // 仅今天：勾选后不用再选起止日期
     const onlyToday = el('input');
@@ -1098,33 +1099,33 @@ class QTTaskModal extends Modal {
       : (this.draft.start === today() && this.draft.end === today());
     const onlyRow = el('label', 'qt-checkrow');
     onlyRow.appendChild(onlyToday);
-    onlyRow.appendChild(el('span', null, '仅今天（不用选时间段）'));
+    onlyRow.appendChild(el('span', null, tr('仅今天（不用选时间段）', 'Today only (no date range)')));
     c.appendChild(onlyRow);
 
     // 起止日期（留空 = 未安排，会停在下方的收件箱里）
     const row = el('div', 'qt-row');
     const sIn = el('input', 'qt-input'); sIn.type = 'date'; sIn.value = this.draft.start || '';
     const eIn = el('input', 'qt-input'); eIn.type = 'date'; eIn.value = this.draft.end || '';
-    const sWrap = el('div', 'qt-col'); sWrap.appendChild(el('small', 'qt-sub', '开始')); sWrap.appendChild(sIn);
-    const eWrap = el('div', 'qt-col'); eWrap.appendChild(el('small', 'qt-sub', '结束（同开始=单日）')); eWrap.appendChild(eIn);
+    const sWrap = el('div', 'qt-col'); sWrap.appendChild(el('small', 'qt-sub', tr('开始', 'Start'))); sWrap.appendChild(sIn);
+    const eWrap = el('div', 'qt-col'); eWrap.appendChild(el('small', 'qt-sub', tr('结束（同开始=单日）', 'End (same as start = single day)'))); eWrap.appendChild(eIn);
     row.appendChild(sWrap); row.appendChild(eWrap);
-    const dateField = field('起止日期（留空＝未安排；结束晚于开始即在月历上显示横条）', row);
+    const dateField = field(tr('起止日期（留空＝未安排；结束晚于开始即在月历上显示横条）', 'Dates (blank = unscheduled; end after start shows a bar)'), row);
 
     const hint = el('div', 'qt-hint', '');
     c.appendChild(hint);
     const quickRow = el('div', 'qt-hint-row');
-    const quick = el('button', 'qt-btn qt-btn-sm', '留空＝未安排');
+    const quick = el('button', 'qt-btn qt-btn-sm', tr('留空＝未安排', 'Leave blank = unscheduled'));
     quick.type = 'button';
     quick.addEventListener('click', () => { sIn.value = ''; eIn.value = ''; refreshHint(); });
     quickRow.appendChild(quick);
     c.appendChild(quickRow);
     const refreshHint = () => {
       if (onlyToday.checked) {
-        hint.textContent = '仅今天 · 只安排在今天，不需要选择时间段';
+        hint.textContent = tr('仅今天 · 只安排在今天，不需要选择时间段', 'Today only · scheduled for today, no date range needed');
         return;
       }
       if (!sIn.value) {
-        hint.textContent = '未安排 · 事项会停在下方的「未安排」区，拖到日历上即可排期';
+        hint.textContent = tr('未安排 · 事项会停在下方的「未安排」区，拖到日历上即可排期', 'Unscheduled · stays in the backlog; drag onto the calendar to schedule');
         return;
       }
       const n = diffDays(sIn.value, eIn.value || sIn.value);
@@ -1147,32 +1148,32 @@ class QTTaskModal extends Modal {
 
     // 备注
     const note = el('textarea', 'qt-input qt-textarea');
-    note.placeholder = '备注（可选）';
+    note.placeholder = tr('备注（可选）', 'Notes (optional)');
     note.value = this.draft.note || '';
-    field('备注', note);
+    field(tr('备注', 'Notes'), note);
 
     // 按钮
     const actions = el('div', 'qt-actions');
     if (this.existing) {
-      const del = el('button', 'qt-btn qt-btn-danger', '删除');
+      const del = el('button', 'qt-btn qt-btn-danger', tr('删除', 'Delete'));
       del.type = 'button';
       del.addEventListener('click', () => {
-        if (!confirm('确定删除事项「' + this.existing.title + '」？')) return;
+        if (!confirm(tr('确定删除事项「', 'Delete task "') + this.existing.title + tr('」？', '"?'))) return;
         const arr = this.plugin.data.tasks;
         const i = arr.findIndex(t => t.id === this.existing.id);
         if (i >= 0) arr.splice(i, 1);
         this.plugin.persist();
         this.close();
-        new Notice('事项已删除');
+        new Notice(tr('事项已删除', 'Task deleted'));
       });
       actions.appendChild(del);
     }
     actions.appendChild(el('span', 'qt-spacer'));
-    const cancel = el('button', 'qt-btn', '取消');
+    const cancel = el('button', 'qt-btn', tr('取消', 'Cancel'));
     cancel.type = 'button';
     cancel.addEventListener('click', () => this.close());
     actions.appendChild(cancel);
-    const save = el('button', 'qt-btn qt-btn-primary', '保存');
+    const save = el('button', 'qt-btn qt-btn-primary', tr('保存', 'Save'));
     save.type = 'button';
     save.addEventListener('click', () => this.commit(title, sIn, eIn, note, onlyToday));
     actions.appendChild(save);
@@ -1185,7 +1186,7 @@ class QTTaskModal extends Modal {
 
   commit(title, sIn, eIn, note, onlyToday) {
     const t = title.value.trim();
-    if (!t) { new Notice('请填写事项标题'); title.focus(); return; }
+    if (!t) { new Notice(tr('请填写事项标题', 'Please enter a task title')); title.focus(); return; }
     const oldStart = this.existing ? this.existing.start : '';
     const oldEnd = this.existing ? this.existing.end : '';
     let start, end;
