@@ -750,7 +750,7 @@
 .qt-root .qt-inbox-body { display: flex; flex-wrap: wrap; gap: 6px; }
 .qt-root .qt-inbox-task { flex: 1 1 240px; margin: 0; }
 /* ============================================================
-   Liquid Glass 主题
+   Liquid Glass 主题（仅当日详情 / 统计 / 每日笔记）
    ============================================================ */
 .qt-root,
 .qt-modal,
@@ -770,25 +770,23 @@
   --qt-lg-blur: blur(28px) saturate(180%) brightness(1.04);
 }
 
-.qt-root {
+.qt-root .qt-dayview {
   background:
     radial-gradient(circle at 10% 12%, rgba(120, 170, 255, 0.16), transparent 46%),
     radial-gradient(circle at 92% 18%, rgba(255, 170, 220, 0.10), transparent 42%),
     radial-gradient(circle at 50% 96%, rgba(160, 255, 220, 0.10), transparent 50%);
-  background-attachment: local;
+  border-radius: 18px;
 }
 
-.qt-root .qt-banner,
-.qt-root .qt-inbox,
-.qt-root .qt-quad,
-.qt-root .qt-week,
-.qt-root .qt-day,
+.qt-root .qt-dayview .qt-banner,
+.qt-root .qt-dayview .qt-inbox,
+.qt-root .qt-dayview .qt-quad,
+.qt-root .qt-dayview .qt-review,
+.qt-root .qt-dayview .qt-task,
+.qt-root .qt-dayview .qt-quickadd,
 .qt-root .qt-kpi-card,
 .qt-root .qt-sum,
 .qt-root .qt-group,
-.qt-root .qt-review,
-.qt-root .qt-task,
-.qt-root .qt-quickadd,
 .qt-modal .qt-pick,
 .qt-modal .qt-input,
 .qt-settings .qt-set-input {
@@ -799,60 +797,27 @@
   box-shadow: var(--qt-lg-shadow), var(--qt-lg-inner);
 }
 
-.qt-root .qt-quad { border-radius: 20px; border-top-color: var(--qt-c); }
-.qt-root .qt-banner,
-.qt-root .qt-inbox,
-.qt-root .qt-review,
+.qt-root .qt-dayview .qt-quad { border-radius: 20px; border-top-color: var(--qt-c); }
+.qt-root .qt-dayview .qt-banner,
+.qt-root .qt-dayview .qt-inbox,
+.qt-root .qt-dayview .qt-review,
 .qt-root .qt-kpi-card,
 .qt-root .qt-sum,
-.qt-root .qt-group,
-.qt-root .qt-day,
-.qt-root .qt-week { border-radius: 18px; }
-.qt-root .qt-task { border-radius: 14px; }
-.qt-root .qt-quad-head,
-.qt-root .qt-quad-count,
-.qt-root .qt-badge {
+.qt-root .qt-group { border-radius: 18px; }
+.qt-root .qt-dayview .qt-task { border-radius: 14px; }
+.qt-root .qt-dayview .qt-quad-head,
+.qt-root .qt-dayview .qt-quad-count,
+.qt-root .qt-dayview .qt-badge {
   background: color-mix(in srgb, var(--qt-c, var(--interactive-accent)) 10%, transparent);
 }
-.qt-root .qt-quad-head {
+.qt-root .qt-dayview .qt-quad-head {
   border-bottom: 1px solid rgba(255, 255, 255, 0.10);
   -webkit-backdrop-filter: blur(10px);
   backdrop-filter: blur(10px);
 }
-
-.qt-root .qt-day.is-off { background: rgba(231, 76, 60, 0.08); }
-.qt-root .qt-day.is-span { background: color-mix(in srgb, var(--background-modifier-hover) 65%, transparent); }
-.qt-root .qt-day.is-drop,
-.qt-root .qt-backlog.is-drop {
+.qt-root .qt-dayview .qt-quad.is-drop {
   background: color-mix(in srgb, var(--interactive-accent) 18%, transparent);
   box-shadow: var(--qt-lg-shadow), 0 0 0 2px color-mix(in srgb, var(--interactive-accent) 45%, transparent);
-}
-
-.qt-root .qt-btn,
-.qt-root .qt-nav,
-.qt-root .qt-plus,
-.qt-root .qt-edit,
-.qt-root .qt-tab {
-  background: var(--qt-lg-sheen), color-mix(in srgb, var(--background-primary) 28%, transparent);
-  -webkit-backdrop-filter: blur(18px) saturate(170%);
-  backdrop-filter: blur(18px) saturate(170%);
-  border: 1px solid var(--qt-lg-border);
-  border-radius: 999px;
-  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.12), var(--qt-lg-inner);
-}
-.qt-root .qt-btn:hover,
-.qt-root .qt-nav:hover,
-.qt-root .qt-plus:hover,
-.qt-root .qt-edit:hover,
-.qt-root .qt-tab:hover {
-  background: var(--qt-lg-sheen), color-mix(in srgb, var(--background-modifier-hover) 70%, transparent);
-}
-.qt-root .qt-btn-primary,
-.qt-root .qt-tab.is-active {
-  background: var(--interactive-accent);
-  border-color: rgba(255, 255, 255, 0.35);
-  box-shadow: 0 10px 26px color-mix(in srgb, var(--interactive-accent) 45%, transparent),
-    inset 0 1px 0 rgba(255, 255, 255, 0.40);
 }
 
 .qt-modal .modal-content,
