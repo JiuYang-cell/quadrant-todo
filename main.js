@@ -2551,10 +2551,12 @@ class QTSettingTab extends PluginSettingTab {
     new Setting(c)
       .setName('存放文件夹')
       .setDesc('相对 Obsidian 库根目录，支持多级目录；留空则放在库根目录')
-      .addText(tx => tx
-        .setPlaceholder('四象限计划/每日详情')
-        .setValue(s.dailyFolder)
-        .onChange(v => { s.dailyFolder = cleanVaultFolder(v); saveSoon(); }));
+      .addText(tx => {
+        tx.setPlaceholder('四象限计划/每日详情')
+          .setValue(s.dailyFolder)
+          .onChange(v => { s.dailyFolder = cleanVaultFolder(v); saveSoon(); });
+        attachPathDatalist(this.app, tx.inputEl, { mode: 'folder' });
+      });
 
     new Setting(c)
       .setName('自动同步到笔记')
