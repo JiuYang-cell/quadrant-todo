@@ -41,6 +41,7 @@ const DEFAULT_SETTINGS = {
   dataSubPath: '数据',                    // 数据子路径（相对根路径）
   dataFile: '四象限计划/数据/quadrant-todo.json', // 库内数据文件：重装/换设备也能读回
   autoSyncDaily: true,   // 打开/刷新当日详情时自动同步笔记
+  autoSyncFromNotes: true, // 笔记里勾选/改名/新增后自动同步回插件
   quads: DEFAULT_QUADS.map(q => Object.assign({}, q)),
 };
 
@@ -196,6 +197,7 @@ function normSettings(s) {
   }
   out.dataSubPath = relativeToRoot(out.dataSubPath, out.dataRoot);
   if (typeof s.autoSyncDaily === 'boolean') out.autoSyncDaily = s.autoSyncDaily;
+  if (typeof s.autoSyncFromNotes === 'boolean') out.autoSyncFromNotes = s.autoSyncFromNotes;
   if (Array.isArray(s.quads) && s.quads.length === 4) {
     s.quads.forEach((q, i) => {
       if (q && typeof q.name === 'string') out.quads[i].name = q.name;
@@ -503,6 +505,9 @@ Object.assign(EN, {
   '自动同步到笔记': 'Auto-sync to notes',
   '打开或刷新当日详情时自动写入 / 更新该日笔记；关闭后只能通过「📄 每日详情笔记」按钮手动生成':
     'Write or update the daily note when opening or refreshing the day view. When off, use the 📄 Daily note button to generate it manually.',
+  '笔记修改同步回日历': 'Sync note edits back to calendar',
+  '在每日笔记里勾选、改名或新增任务后，自动更新插件数据和日历':
+    'Update the plugin data and calendar when you check, rename, or add tasks in the daily note.',
   '批量补建已有日期': 'Create notes for existing dates',
   '为所有已有事项和复盘记录的日期各生成一个笔记文件':
     'Generate a note for every date that has tasks or a review.',
@@ -796,6 +801,11 @@ module.exports = class QuadrantTodoPlugin extends Plugin {
     }
 
     this.registerView(VIEW_TYPE, leaf => new QuadrantTodoView(leaf, this));
+
+    // 每日笔记是双向的：笔记里勾选/改名/新增后，自动同步回插件数据
+    this._dailyWriteGuard = {};
+    this._noteSyncTimers = {};
+    this.registerEvent(this.app.vault.on('modify', (file) => this.onDailyFileModified(file)));
     this.addSettingTab(new QTSettingTab(this.app, this));
 
     this.addRibbonIcon('calendar-days', PLUGIN_NAME, () => this.activateView());
@@ -966,7 +976,8 @@ module.exports = class QuadrantTodoPlugin extends Plugin {
       b[1].split('\n').forEach(line => {
         const h = /^###\s+\S+\s+Q([1-4])/.exec(line.trim()) || /^>\s*\[!qt-q([1-4])\]/.exec(line.trim());
         if (h) { q = Number(h[1]); return; }
-        const tm = /^\s*(?:>\s*)?-\s+\[([ xX])\]\s+(.+)$/.exec(line);
+        const rawLine = line.replace(/<!--\s*qt-task:[^>]+-->/g, '').trim();
+        const tm = /^\s*(?:>\s*)?-\s+\[([ xX])\]\s+(.+)$/.exec(rawLine);
         if (!tm || !q) return;
         const title = tm[2].trim();
         if (!title || title === '（无）' || title === '(none)') return;
@@ -1019,7 +1030,8 @@ module.exports = class QuadrantTodoPlugin extends Plugin {
       items.forEach(t => {
         const clock = t.done && t.doneAt ? formatClock(t.doneAt) : '';
         L.push('> - [' + (t.done ? 'x' : ' ') + '] ' + t.title +
-          (clock ? (UI_LANG === 'en' ? ' (done ' + clock + ')' : '（完成 ' + clock + '）') : ''));
+          (clock ? (UI_LANG === 'en' ? ' (done ' + clock + ')' : '（完成 ' + clock + '）') : '') +
+          ' <!-- qt-task:' + t.id + ' -->');
         const meta = [];
         if (t.start !== t.end) meta.push(t.start + ' → ' + t.end);
         if (t.note) meta.push(t.note.replace(/\n/g, ' '));
@@ -1149,6 +1161,71 @@ module.exports = class QuadrantTodoPlugin extends Plugin {
   }
 
   // 新建或更新某一天的笔记；已有笔记只替换托管区块
+  dailyDateFromPath(path) {
+    const folder = cleanVaultFolder(this.data.settings.dailyFolder);
+    if (folder && !String(path).startsWith(folder + '/')) return '';
+    const m = /(^|\/)(\d{4}-\d{2}-\d{2})\.md$/i.exec(String(path));
+    return m ? m[2] : '';
+  }
+
+  onDailyFileModified(file) {
+    if (!file || !/\.md$/i.test(file.path || '')) return;
+    if (this.data.settings.autoSyncFromNotes === false) return;
+    if (!this.dailyDateFromPath(file.path)) return;
+    if (this._dailyWriteGuard && Date.now() - (this._dailyWriteGuard[file.path] || 0) < 2500) return;
+    clearTimeout(this._noteSyncTimers[file.path]);
+    this._noteSyncTimers[file.path] = setTimeout(() => {
+      this.syncFromDailyNote(file.path).catch(() => {});
+    }, 700);
+  }
+
+  async syncFromDailyNote(path) {
+    const date = this.dailyDateFromPath(path);
+    if (!date) return false;
+    if (this._dailyWriteGuard && Date.now() - (this._dailyWriteGuard[path] || 0) < 2500) return false;
+    let text = '';
+    try { text = await this.app.vault.adapter.read(path); } catch (e) { return false; }
+    const b = /<!-- qt-daily:start -->([\s\S]*?)<!-- qt-daily:end -->/.exec(text);
+    if (!b) return false;
+    const entries = [];
+    let q = 0;
+    b[1].split('\n').forEach(line => {
+      const trim = line.trim();
+      const h = /^###\s+\S+\s+Q([1-4])/.exec(trim) || /^>\s*\[!qt-q([1-4])\]/.exec(trim);
+      if (h) { q = Number(h[1]); return; }
+      const idm = /<!--\s*qt-task:([^\s>]+)\s*-->/.exec(line);
+      const raw = line.replace(/<!--\s*qt-task:[^>]+-->/g, '').trim();
+      const tm = /^\s*(?:>\s*)?-\s+\[([ xX])\]\s+(.+)$/.exec(raw);
+      if (!tm || !q) return;
+      const title = tm[2].trim();
+      if (!title || title === '（无）' || title === '(none)') return;
+      entries.push({ id: idm ? idm[1] : '', title, done: tm[1].toLowerCase() === 'x', q });
+    });
+    if (!entries.length) return false;
+    let changed = false;
+    for (const e of entries) {
+      let task = e.id ? this.data.tasks.find(t => t.id === e.id) : null;
+      if (!task) task = this.data.tasks.find(t => t.title === e.title && t.start === date && t.end === date);
+      if (task) {
+        if (task.title !== e.title) { task.title = e.title; changed = true; }
+        if (task.quadrant !== e.q) { task.quadrant = e.q; changed = true; }
+        if (!!task.done !== e.done) {
+          task.done = e.done;
+          task.doneAt = e.done ? Date.now() : 0;
+          changed = true;
+        }
+      } else {
+        this.data.tasks.push({
+          id: uid(), title: e.title, quadrant: e.q, start: date, end: date,
+          note: '', done: e.done, doneAt: e.done ? Date.now() : 0, createdAt: Date.now(),
+        });
+        changed = true;
+      }
+    }
+    if (changed) await this.persist();
+    return changed;
+  }
+
   async ensureDailyClass(file) {
     if (!file) return;
     let text = '';
@@ -1175,6 +1252,8 @@ module.exports = class QuadrantTodoPlugin extends Plugin {
     const block = await this.dailyBlock(date);
     const START = '<!-- qt-daily:start -->', END = '<!-- qt-daily:end -->';
     try {
+      this._dailyWriteGuard = this._dailyWriteGuard || {};
+      this._dailyWriteGuard[path] = Date.now();
       await this.ensureFolder(cleanVaultFolder(this.data.settings.dailyFolder));
       let file = this.app.vault.getAbstractFileByPath(path);
       if (!file) {
@@ -2664,6 +2743,12 @@ class QTSettingTab extends PluginSettingTab {
       .setDesc('打开或刷新当日详情时自动写入 / 更新该日笔记；关闭后只能通过「📄 每日详情笔记」按钮手动生成')
       .addToggle(tg => tg.setValue(s.autoSyncDaily !== false)
         .onChange(v => { s.autoSyncDaily = v; this.plugin.persist(); }));
+
+    new Setting(c)
+      .setName('笔记修改同步回日历')
+      .setDesc('在每日笔记里勾选、改名或新增任务后，自动更新插件数据和日历')
+      .addToggle(tg => tg.setValue(s.autoSyncFromNotes !== false)
+        .onChange(v => { s.autoSyncFromNotes = v; this.plugin.persist(); }));
 
     new Setting(c)
       .setName('批量补建已有日期')
