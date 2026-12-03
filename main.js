@@ -469,6 +469,86 @@ function resolveLang(pref) {
   if (pref === 'zh' || pref === 'en') return pref;
   return obsidianLang().indexOf('zh') === 0 ? 'zh' : 'en';
 }
+Object.assign(EN, {
+  '设置与任务一起保存在本插件的 data.json 中，会随 Obsidian 库同步。修改后所有已打开的月历 / 当日详情 / 月度统计视图会立即联动刷新。':
+    'Settings are stored with tasks in the plugin’s data.json and sync with your vault. Changes refresh every open calendar, day, and stats view immediately.',
+  '界面语言': 'Interface language',
+  '默认跟随 Obsidian 的系统语言；也可手动锁定为中文或英文':
+    'Follows Obsidian’s language by default; you can also lock it to Chinese or English.',
+  '自动（跟随 Obsidian）': 'Auto (follow Obsidian)',
+  '中文': 'Chinese',
+  '每周起始日': 'Week starts on',
+  '月视图第一列是周一还是周日': 'Whether the first column is Monday or Sunday.',
+  '周一': 'Monday',
+  '周日': 'Sunday',
+  '打开插件时的默认视图': 'Default view when opening',
+  '新建事项的默认象限': 'Default quadrant for new tasks',
+  '常规': 'General',
+  '显示': 'Display',
+  '显示已完成的事项': 'Show completed tasks',
+  '关闭后，月历与当日详情中隐藏已勾选项（月度统计始终按全部事项计算）':
+    'Hide completed tasks in the calendar and day view (stats always count all tasks).',
+  '在月历上显示节假日与节气': 'Show holidays and solar terms',
+  '显示中国法定节假日（含调休上班）与二十四节气':
+    'Show Chinese public holidays (including make-up workdays) and the 24 solar terms.',
+  '月历每格最多显示': 'Max tasks per day cell',
+  '超出的单日事项折叠为「+ 还有 N 项」，点击可进入当日详情':
+    'Extra tasks collapse into “+ N more”; click to open the day view.',
+  '每日详情笔记': 'Daily notes',
+  '每天一个 Markdown 笔记，按四象限列出当天事项并附当日复盘。可写相对库根目录的路径；只更新笔记中由插件托管的区块，你手写的内容不会被覆盖。':
+    'One Markdown note per day, listing tasks by quadrant with a daily review. The path is relative to the vault root; only the managed block is updated, so your own text is preserved.',
+  '存放文件夹': 'Folder',
+  '相对 Obsidian 库根目录，支持多级目录；留空则放在库根目录':
+    'Relative to the vault root; multi-level folders are supported. Leave empty for the vault root.',
+  '自动同步到笔记': 'Auto-sync to notes',
+  '打开或刷新当日详情时自动写入 / 更新该日笔记；关闭后只能通过「📄 每日详情笔记」按钮手动生成':
+    'Write or update the daily note when opening or refreshing the day view. When off, use the 📄 Daily note button to generate it manually.',
+  '批量补建已有日期': 'Create notes for existing dates',
+  '为所有已有事项和复盘记录的日期各生成一个笔记文件':
+    'Generate a note for every date that has tasks or a review.',
+  '立即生成': 'Generate now',
+  '本地数据': 'Local data',
+  '任务、复盘与设置保存在 Vault 内的 JSON 文件里，不在插件目录中。把插件发布/重装到别的库后，只要把这个文件放进库里，打开插件就会自动读回数据。':
+    'Tasks, reviews, and settings live in a JSON file inside the vault, not the plugin folder. After reinstalling the plugin in another vault, put this file in that vault and the plugin will read it back.',
+  '数据根路径': 'Data root path',
+  'Vault 内的数据根目录，默认「四象限计划」；输入时会提示已有文件夹':
+    'Vault folder used as the data root. Existing folders are suggested as you type.',
+  '数据子路径': 'Data subpath',
+  '相对根路径的子目录（例如「数据」，不是绝对路径）；最终文件为 <根>/<子>/quadrant-todo.json':
+    'Subfolder relative to the root (not an absolute path). The final file is <root>/<sub>/quadrant-todo.json.',
+  '当前数据文件：': 'Current data file: ',
+  '重新载入 / 立即导出': 'Reload / export now',
+  '文件存在时以文件为准重新读取；不存在时把当前数据写进去':
+    'If the file exists, reload from it; otherwise write the current data to it.',
+  '重新载入': 'Reload',
+  '导出到文件': 'Export to file',
+  '从每日详情笔记导入': 'Import from daily notes',
+  '扫描存放文件夹里的 YYYY-MM-DD.md，把托管区块中的任务反向导入（按日期+标题去重）':
+    'Scan YYYY-MM-DD.md files in the daily folder and import tasks from managed blocks (deduplicated by date and title).',
+  '扫描并导入': 'Scan and import',
+  '统计': 'Statistics',
+  '月度统计口径': 'Monthly stats scope',
+  '「与本月有交集」会把跨月事项也算进本月；「仅开始于本月」只统计开始日期落在本月的事项':
+    '“Overlaps this month” includes multi-month tasks; “Starts this month” counts only tasks starting this month.',
+  '与本月有交集（含跨月）': 'Overlaps this month (including multi-month)',
+  '仅开始于本月': 'Starts this month',
+  '四象限名称与配色': 'Quadrant names and colors',
+  '默认与日记模板一致（红 / 绿 / 黄 / 蓝）。改名或改色后，月历横条、当日卡片、月度统计里的标签同步变化。':
+    'Defaults match the journal template (red / green / yellow / blue). Renaming or recoloring updates bars, day cards, and stats labels.',
+  '名称': 'Name',
+  '选择颜色': 'Choose color',
+  '导出任务数据': 'Export task data',
+  '把当前全部任务以 JSON 写入库内备份文件，便于备份':
+    'Write all current tasks to a JSON backup file in the vault.',
+  '导出备份': 'Export backup',
+  '清空所有事项': 'Clear all tasks',
+  '不可撤销。建议先用上方「导出备份」备份。': 'This cannot be undone. Export a backup first.',
+  '清空全部': 'Clear all',
+  '确定清空全部 ': 'Clear all ',
+  ' 条事项？此操作不可撤销。': ' tasks? This cannot be undone.',
+  '已清空所有事项': 'All tasks cleared',
+});
+
 const EN_KEYS = Object.keys(EN).sort((a, b) => b.length - a.length);
 
 // 翻译任意文案：整串命中优先，其次按最长词条做词内替换
@@ -519,7 +599,7 @@ const markText = (s) => (UI_LANG === 'en' ? (MARK_EN[s] || t(s)) : s);
 const LOCALIZE_SKIP = [
   'qt-chip-txt', 'qt-bar-txt', 'qt-task-title', 'qt-task-note', 'qt-gi-title',
   'qt-group-head', 'qt-pick-txt', 'qt-quad-title', 'qt-banner-date', 'qt-daynum',
-  'qt-title', 'qt-drag-tip', 'qt-input', 'qt-review-input', 'qt-quickadd-quad',
+  'qt-title', 'qt-drag-tip', 'qt-input', 'qt-review-input', 'qt-quickadd-quad', 'qt-no-i18n',
 ];
 
 function localize(root) {
@@ -2552,7 +2632,7 @@ class QTSettingTab extends PluginSettingTab {
       .setName('存放文件夹')
       .setDesc('相对 Obsidian 库根目录，支持多级目录；留空则放在库根目录')
       .addText(tx => {
-        tx.setPlaceholder('四象限计划/每日详情')
+        tx.setPlaceholder(tr('四象限计划/每日详情', 'Folder path'))
           .setValue(s.dailyFolder)
           .onChange(v => { s.dailyFolder = cleanVaultFolder(v); saveSoon(); });
         attachPathDatalist(this.app, tx.inputEl, { mode: 'folder' });
@@ -2584,7 +2664,7 @@ class QTSettingTab extends PluginSettingTab {
       .setName('数据根路径')
       .setDesc('Vault 内的数据根目录，默认「四象限计划」；输入时会提示已有文件夹')
       .addText(tx => {
-        tx.setPlaceholder('四象限计划')
+        tx.setPlaceholder(tr('四象限计划', 'Folder path'))
           .setValue(s.dataRoot || '')
           .onChange(v => {
             s.dataRoot = cleanVaultFolder(v);
@@ -2599,7 +2679,7 @@ class QTSettingTab extends PluginSettingTab {
       .setName('数据子路径')
       .setDesc('相对根路径的子目录（例如「数据」，不是绝对路径）；最终文件为 <根>/<子>/quadrant-todo.json')
       .addText(tx => {
-        tx.setPlaceholder('数据')
+        tx.setPlaceholder(tr('数据', 'Subfolder name'))
           .setValue(s.dataSubPath || '')
           .onChange(v => {
             const next = relativeToRoot(v, s.dataRoot);
@@ -2611,7 +2691,7 @@ class QTSettingTab extends PluginSettingTab {
         attachPathDatalist(this.app, tx.inputEl, { mode: 'relative', root: () => s.dataRoot });
       });
 
-    c.appendChild(el('p', 'qt-set-desc', '当前数据文件：' + this.plugin.dataPath()));
+    c.appendChild(el('p', 'qt-set-desc qt-no-i18n', tr('当前数据文件：', 'Current data file: ') + this.plugin.dataPath()));
 
     new Setting(c)
       .setName('重新载入 / 立即导出')
@@ -2649,15 +2729,15 @@ class QTSettingTab extends PluginSettingTab {
     s.quads.forEach((q, i) => {
       const st = new Setting(c)
         .setName('Q' + q.id + ' · ' + qaxis(q))
-        .setDesc('象限 ' + q.id + ' 的显示名称与颜色');
+        .setDesc(tr('象限 ', 'Quadrant ') + q.id + tr(' 的显示名称与颜色', ' name and color'));
 
       const name = el('input', 'qt-set-input');
-      name.type = 'text'; name.value = q.name; name.placeholder = '名称';
+      name.type = 'text'; name.value = q.name; name.placeholder = tr('名称', 'Name');
       name.addEventListener('input', () => { q.name = name.value.trim() || ('Q' + q.id); saveSoon(); });
       st.controlEl.appendChild(name);
 
       const color = el('input', 'qt-set-color');
-      color.type = 'color'; color.value = q.color; color.title = '选择颜色';
+      color.type = 'color'; color.value = q.color; color.title = tr('选择颜色', 'Choose color');
       color.addEventListener('input', () => { q.color = color.value; saveSoon(); });
       st.controlEl.appendChild(color);
     });
