@@ -14,7 +14,7 @@
  */
 
 const {
-  Plugin, ItemView, Modal, Notice, PluginSettingTab, Setting,
+  Plugin, ItemView, Modal, Notice, PluginSettingTab, Setting, requestUrl,
 } = require('obsidian');
 
 const VIEW_TYPE = 'quadrant-todo-view';
@@ -672,10 +672,13 @@ function marksText(date) {
 module.exports = class QuadrantTodoPlugin extends Plugin {
   async onload() {
     const saved = await this.loadData();
-    this.data = Object.assign({ tasks: [], settings: null, reviews: {} }, saved || {});
+    this.data = Object.assign({ tasks: [], settings: null, reviews: {}, quotes: {} }, saved || {});
     this.data.tasks = Array.isArray(this.data.tasks)
       ? this.data.tasks.map(normTask).filter(Boolean) : [];
     this.data.settings = normSettings(this.data.settings);
+    if (!this.data.quotes || typeof this.data.quotes !== 'object' || Array.isArray(this.data.quotes)) {
+      this.data.quotes = {};
+    }
     if (!this.data.reviews || typeof this.data.reviews !== 'object' || Array.isArray(this.data.reviews)) {
       this.data.reviews = {};
     }
@@ -753,6 +756,7 @@ module.exports = class QuadrantTodoPlugin extends Plugin {
     const payload = JSON.stringify({
       version: 1, updatedAt: Date.now(),
       tasks: this.data.tasks, settings: this.data.settings, reviews: this.data.reviews,
+      quotes: this.data.quotes,
     }, null, 2);
     try {
       const parts = path.split('/'); parts.pop();
@@ -803,6 +807,8 @@ module.exports = class QuadrantTodoPlugin extends Plugin {
       this.data.settings = normSettings(d.settings);
       this.data.reviews = (d.reviews && typeof d.reviews === 'object' && !Array.isArray(d.reviews))
         ? d.reviews : {};
+      this.data.quotes = (d.quotes && typeof d.quotes === 'object' && !Array.isArray(d.quotes))
+        ? d.quotes : {};
       UI_LANG = resolveLang(this.data.settings.uiLang);
       await this.saveData(this.data);   // 同步插件目录缓存，保证下次启动兜底
       return true;
@@ -885,7 +891,7 @@ module.exports = class QuadrantTodoPlugin extends Plugin {
     return (f ? f + '/' : '') + date + '.md';
   }
 
-  dailyBlock(date) {
+  async dailyBlock(date) {
     const s = this.data.settings;
     const quads = s.quads;
     const all = this.data.tasks.filter(t =>
@@ -896,7 +902,7 @@ module.exports = class QuadrantTodoPlugin extends Plugin {
     L.push('<!-- qt-daily:start -->');
     L.push('## ' + PLUGIN_NAME + ' · ' + date + (UI_LANG === 'en' ? ' ' : ' 周') + weekdayCn(date));
     L.push('');
-    L.push('> 🌱 ' + encouragementFor(date));
+    L.push('> 🌱 ' + await this.ensureQuote(date));
     L.push('');
     L.push('> [!summary] ' + tr('当日概览', 'Daily overview'));
     L.push('> ' + (UI_LANG === 'en' ? 'Total ' + all.length + ' · Done ' + done + ' · Completion ' : '共 ' + all.length + ' 项 · 已完成 ' + done + ' 项 · 完成率 ') +
@@ -952,10 +958,99 @@ module.exports = class QuadrantTodoPlugin extends Plugin {
     }
   }
 
+  /* ---------------- 每日鼓励语：联网获取 + 当天缓存 ---------------- */
+
+  quoteFor(date) {
+    const q = this.data.quotes && this.data.quotes[date];
+    if (q && q.text) return q.text;
+    return encouragementFor(date);
+  }
+
+  async ensureQuote(date) {
+    if (!this.data.quotes) this.data.quotes = {};
+    const cached = this.data.quotes[date];
+    if (cached && cached.text) {
+      // 离线兜底句 10 分钟后允许重试联网
+      if (!cached.offline || Date.now() - (cached.at || 0) < 10 * 60 * 1000) return cached.text;
+    }
+    if (this._quotePending && this._quotePending[date]) return this._quotePending[date];
+    const job = (async () => {
+      let item = null;
+      try { item = await this.fetchOnlineQuote(date); } catch (e) { item = null; }
+      if (item && item.text) {
+        this.data.quotes[date] = { text: item.text, source: item.source || '', at: Date.now() };
+      } else {
+        this.data.quotes[date] = { text: encouragementFor(date), source: 'local', offline: true, at: Date.now() };
+      }
+      this.pruneQuotes();
+      this.saveData(this.data).catch(() => {});
+      this.writeVaultData();
+      return this.data.quotes[date].text;
+    })();
+    this._quotePending = this._quotePending || {};
+    this._quotePending[date] = job;
+    try { return await job; } finally { delete this._quotePending[date]; }
+  }
+
+  pruneQuotes() {
+    const q = this.data.quotes || {};
+    const keys = Object.keys(q).sort();
+    while (keys.length > 90) delete q[keys.shift()];
+  }
+
+  async fetchOnlineQuote(date) {
+    const recent = Object.entries(this.data.quotes || {})
+      .filter(([d]) => d !== date)
+      .slice(-10)
+      .map(([, v]) => (v && v.text) || '')
+      .filter(Boolean);
+    const avoid = new Set(recent);
+    let last = null;
+    const deadline = Date.now() + 8000;
+    for (let attempt = 0; attempt < 2 && Date.now() < deadline; attempt++) {
+      const remain = Math.max(500, deadline - Date.now());
+      const item = await Promise.race([
+        this.requestQuoteOnce(),
+        new Promise(res => setTimeout(() => res(null), remain)),
+      ]);
+      if (!item) break;
+      last = item;
+      if (!avoid.has(item.text)) return item;
+    }
+    return last;
+  }
+
+  async requestQuoteOnce() {
+    const zh = UI_LANG !== 'en';
+    const sources = zh ? [
+      { url: 'https://v1.hitokoto.cn/?encode=json&c=k&c=d&c=i', pick: d => (d && d.hitokoto) || '' },
+      { url: 'https://api.btstu.cn/yan/api.php?charset=utf-8&encode=json', pick: d => (d && d.text) || '' },
+    ] : [
+      { url: 'https://zenquotes.io/api/random', pick: d => (Array.isArray(d) && d[0] ? (d[0].q || '') + (d[0].a ? ' — ' + d[0].a : '') : '') },
+      { url: 'https://api.quotable.io/random?tags=motivational', pick: d => (d && d.content ? d.content + (d.author ? ' — ' + d.author : '') : '') },
+    ];
+    for (const src of sources) {
+      try {
+        const res = await Promise.race([
+          requestUrl({ url: src.url, throw: false }),
+          new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 3500)),
+        ]);
+        if (!res || res.status >= 400) continue;
+        let data = null;
+        try { data = res.json || JSON.parse(res.text || 'null'); } catch (e) { continue; }
+        let text = String(src.pick(data) || '').replace(/\s+/g, ' ').trim();
+        if (text.length < 6) continue;
+        if (text.length > 120) text = text.slice(0, 118) + '…';
+        return { text, source: src.url };
+      } catch (e) { /* 尝试下一个来源 */ }
+    }
+    return null;
+  }
+
   // 新建或更新某一天的笔记；已有笔记只替换托管区块
   async syncDailyNote(date) {
     const path = this.dailyNotePath(date);
-    const block = this.dailyBlock(date);
+    const block = await this.dailyBlock(date);
     const START = '<!-- qt-daily:start -->', END = '<!-- qt-daily:end -->';
     try {
       await this.ensureFolder(cleanVaultFolder(this.data.settings.dailyFolder));
@@ -2132,7 +2227,11 @@ class QuadrantTodoView extends ItemView {
     banner.appendChild(note);
     const mk = s.showHolidays === false ? '' : marksText(date);
     if (mk) banner.appendChild(el('span', 'qt-banner-fest', mk));
-    banner.appendChild(el('div', 'qt-banner-quote', '🌱 ' + encouragementFor(date)));
+    const quoteEl = el('div', 'qt-banner-quote', '🌱 ' + this.plugin.quoteFor(date));
+    banner.appendChild(quoteEl);
+    this.plugin.ensureQuote(date).then(q => {
+      if (quoteEl.isConnected) quoteEl.textContent = '🌱 ' + q;
+    }).catch(() => {});
     wrap.appendChild(banner);
 
     // 轴标注
