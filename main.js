@@ -133,6 +133,13 @@ function cleanVaultFolder(p) {
   s = s.split('/').map(x => x.trim()).filter(x => x && x !== '.' && x !== '..').join('/');
   return s.replace(/\/{2,}/g, '/').replace(/\/$/, '');
 }
+// 子路径统一为相对根路径：即使收到「根/子」也自动去掉根前缀
+function relativeToRoot(sub, root) {
+  let s = cleanVaultFolder(sub);
+  const r = cleanVaultFolder(root);
+  if (r && (s === r || s.startsWith(r + '/'))) s = s.slice(r.length).replace(/^\/+/, '');
+  return s;
+}
 // 规范化库内文件路径（保留扩展名）
 // Git 双端同时写同一份数据文件会产生 <<<<<<< / ======= / >>>>>>> 冲突标记。
 // 解析失败时按「本地(HEAD/ours)一侧」抢救，至少能启动插件而不是丢数据。
@@ -187,6 +194,7 @@ function normSettings(s) {
     if (parts.length > 1) out.dataRoot = parts[0];
     if (parts.length > 2) out.dataSubPath = parts.slice(1, -1).join('/');
   }
+  out.dataSubPath = relativeToRoot(out.dataSubPath, out.dataRoot);
   if (typeof s.autoSyncDaily === 'boolean') out.autoSyncDaily = s.autoSyncDaily;
   if (Array.isArray(s.quads) && s.quads.length === 4) {
     s.quads.forEach((q, i) => {
@@ -2578,6 +2586,7 @@ class QTSettingTab extends PluginSettingTab {
           .setValue(s.dataRoot || '')
           .onChange(v => {
             s.dataRoot = cleanVaultFolder(v);
+            s.dataSubPath = relativeToRoot(s.dataSubPath, s.dataRoot);
             syncDataFile();
             this.plugin.saveData(this.data).catch(() => {});
           });
@@ -2586,12 +2595,14 @@ class QTSettingTab extends PluginSettingTab {
 
     new Setting(c)
       .setName('数据子路径')
-      .setDesc('根路径下的子目录，默认「数据」；最终文件为 <根>/<子>/quadrant-todo.json')
+      .setDesc('相对根路径的子目录（例如「数据」，不是绝对路径）；最终文件为 <根>/<子>/quadrant-todo.json')
       .addText(tx => {
         tx.setPlaceholder('数据')
           .setValue(s.dataSubPath || '')
           .onChange(v => {
-            s.dataSubPath = cleanVaultFolder(v);
+            const next = relativeToRoot(v, s.dataRoot);
+            s.dataSubPath = next;
+            if (next !== v) tx.setValue(next);
             syncDataFile();
             this.plugin.saveData(this.data).catch(() => {});
           });
