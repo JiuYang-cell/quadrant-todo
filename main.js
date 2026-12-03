@@ -178,7 +178,7 @@ function normSettings(s) {
   if (['overlap', 'startInMonth'].indexOf(s.statsScope) >= 0) out.statsScope = s.statsScope;
   if (typeof s.showHolidays === 'boolean') out.showHolidays = s.showHolidays;
   if (['auto', 'zh', 'en'].indexOf(s.uiLang) >= 0) out.uiLang = s.uiLang;
-  if (typeof s.dailyFolder === 'string') out.dailyFolder = cleanVaultFolder(s.dailyFolder);
+  if (typeof s.dailyFolder === 'string' && s.dailyFolder.trim()) out.dailyFolder = cleanVaultFolder(s.dailyFolder);
   if (typeof s.dataFile === 'string') out.dataFile = cleanVaultFile(s.dataFile, 'json');
   if (typeof s.dataRoot === 'string') out.dataRoot = cleanVaultFolder(s.dataRoot);
   if (typeof s.dataSubPath === 'string') out.dataSubPath = cleanVaultFolder(s.dataSubPath);
