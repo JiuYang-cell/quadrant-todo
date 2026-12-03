@@ -2437,8 +2437,9 @@ class QuadrantTodoView extends ItemView {
     wrap.appendChild(banner);
 
     // 轴标注
-    // 未安排事项：可拖到任意象限，落到当天
-    const unscheduled = this.plugin.data.tasks.filter(t => !t.start || !t.end);
+    // 未安排事项：只在“今天”的当日视图出现，可拖到任意象限
+    if (date === today()) {
+      const unscheduled = this.plugin.data.tasks.filter(t => !t.start || !t.end);
     const inbox = el('div', 'qt-inbox');
     const inboxHead = el('div', 'qt-inbox-head');
     inboxHead.appendChild(el('strong', null, tr('未安排事项', 'Unscheduled')));
@@ -2485,6 +2486,7 @@ class QuadrantTodoView extends ItemView {
     });
     inbox.appendChild(inboxBody);
     wrap.appendChild(inbox);
+    }
 
     const axisTop = el('div', 'qt-axis-top');
     axisTop.appendChild(el('span', null, '← 紧急　'));
