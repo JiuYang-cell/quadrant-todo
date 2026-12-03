@@ -2709,19 +2709,28 @@ function attachPathDatalist(app, inputEl, opts) {
   }
   inputEl.setAttribute('list', id);
   const fill = () => {
-    const root = mode === 'relative' ? cleanVaultFolder(rootGetter()) : '';
-    let paths = app.vault.getAllLoadedFiles()
-      .filter(f => f instanceof TFolder || (mode === 'relative' && f.extension === 'json'))
-      .map(f => f.path);
-    if (mode === 'relative') {
-      if (!root) { list.innerHTML = ''; return; }
-      paths = paths
-        .filter(p => p === root || p.startsWith(root + '/'))
-        .map(p => (p === root ? '' : p.slice(root.length + 1)))
-        .filter(Boolean);
+    const raw = String(inputEl.value || '').replace(/\\/g, '/');
+    const rel = mode === 'relative';
+    const base = rel ? cleanVaultFolder(rootGetter()) : '';
+    const q = rel ? relativeToRoot(raw, base) : raw.replace(/^\/+/, '');
+    const slash = q.lastIndexOf('/');
+    const parentRel = slash >= 0 ? q.slice(0, slash).replace(/\/+$/, '') : '';
+    const prefix = slash >= 0 ? q.slice(slash + 1) : q;
+    let parent = null;
+    if (rel) {
+      parent = base ? app.vault.getAbstractFileByPath(base + (parentRel ? '/' + parentRel : '')) : app.vault.getRoot();
+    } else {
+      parent = parentRel ? app.vault.getAbstractFileByPath(parentRel) : app.vault.getRoot();
+    }
+    const out = [];
+    if (parent && Array.isArray(parent.children)) {
+      parent.children.filter(c => c instanceof TFolder).forEach(c => {
+        if (prefix && !c.name.toLowerCase().startsWith(prefix.toLowerCase())) return;
+        out.push(rel ? (parentRel ? parentRel + '/' : '') + c.name : c.path);
+      });
     }
     list.innerHTML = '';
-    paths.slice(0, 300).forEach(p => {
+    out.slice(0, 50).forEach(p => {
       const option = doc.createElement('option');
       option.value = p;
       list.appendChild(option);
