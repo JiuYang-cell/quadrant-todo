@@ -1017,7 +1017,8 @@ module.exports = class QuadrantTodoPlugin extends Plugin {
     L.push('');
     L.push('> 🌱 ' + await this.ensureQuote(date));
     L.push('');
-    L.push('> [!summary] ' + tr('当日概览', 'Daily overview'));
+    L.push('> **' + tr('当日概览', 'Daily overview') + '**');
+    L.push('>');
     L.push('> ' + (UI_LANG === 'en' ? 'Total ' + all.length + ' · Done ' + done + ' · Completion ' : '共 ' + all.length + ' 项 · 已完成 ' + done + ' 项 · 完成率 ') +
       (all.length ? Math.round(done / all.length * 100) : 0) + '%' +
       (mk ? ' · ' + mk : ''));

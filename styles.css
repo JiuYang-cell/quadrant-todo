@@ -650,11 +650,13 @@
 }
 /* ===== 每日笔记：与插件当日视图统一风格 ===== */
 .quadrant-daily { --file-line-width: 100%; }
-.quadrant-daily .markdown-preview-sizer {
-  display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px;
+.quadrant-daily .markdown-preview-sizer > .el-div {
+  width: calc(50% - 8px);
+  float: left;
+  margin: 4px;
+  box-sizing: border-box;
 }
-.quadrant-daily .markdown-preview-sizer > * { width: 100%; }
-.quadrant-daily .markdown-preview-sizer > .el-div { display: contents; }
+.quadrant-daily .el-h3 { clear: both; }
 
 .quadrant-daily .el-h2 h2 {
   font-size: 16px; font-weight: 700; margin: 6px 0 10px; padding: 9px 12px;
@@ -674,8 +676,6 @@
   background: var(--background-secondary);
 }
 .quadrant-daily .callout[data-callout^="qt-q"] {
-  flex: 0 0 calc(50% - 4px);
-  width: calc(50% - 4px);
   margin: 0; box-sizing: border-box;
   border-radius: 10px; border: 1px solid rgba(var(--callout-color), 0.35);
   background: var(--background-primary);
