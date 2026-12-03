@@ -2111,9 +2111,14 @@ class QuadrantTodoView extends ItemView {
       Number(a.done) - Number(b.done) || a.quadrant - b.quadrant || a.createdAt - b.createdAt);
 
     const banner = el('div', 'qt-banner');
-    banner.appendChild(el('span', 'qt-banner-date', date + '　周' + weekdayCn(date)));
-    banner.appendChild(el('span', 'qt-banner-sum',
-      '共 ' + list.length + ' 项 · 已完成 ' + list.filter(t => t.done).length + ' 项 · 跨天 ' + list.filter(t => t.end !== t.start).length + ' 项'));
+    banner.appendChild(el('span', 'qt-banner-date', UI_LANG === 'en'
+      ? date + ' ' + weekdayCn(date)
+      : date + '　周' + weekdayCn(date)));
+    const doneCount = list.filter(t => t.done).length;
+    const spanCount = list.filter(t => t.end !== t.start).length;
+    banner.appendChild(el('span', 'qt-banner-sum', UI_LANG === 'en'
+      ? 'Total ' + list.length + ' · Done ' + doneCount + ' · Spanning ' + spanCount
+      : '共 ' + list.length + ' 项 · 已完成 ' + doneCount + ' 项 · 跨天 ' + spanCount + ' 项'));
     const back = el('button', 'qt-btn qt-btn-sm', '← 返回月视图');
     back.type = 'button';
     back.addEventListener('click', () => this.setMode('month'));
@@ -2127,6 +2132,7 @@ class QuadrantTodoView extends ItemView {
     banner.appendChild(note);
     const mk = s.showHolidays === false ? '' : marksText(date);
     if (mk) banner.appendChild(el('span', 'qt-banner-fest', mk));
+    banner.appendChild(el('div', 'qt-banner-quote', '🌱 ' + encouragementFor(date)));
     wrap.appendChild(banner);
 
     // 轴标注

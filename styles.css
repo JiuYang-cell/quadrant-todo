@@ -639,3 +639,12 @@
   margin: 0;
   accent-color: var(--interactive-accent);
 }
+/* 当日详情抬头：鼓励语 */
+.qt-root .qt-banner-quote {
+  flex: 1 1 100%;
+  margin-top: 2px;
+  font-size: 12px;
+  line-height: 1.65;
+  font-style: italic;
+  color: var(--text-muted);
+}
