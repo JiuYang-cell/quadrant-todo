@@ -1372,6 +1372,9 @@ class QTTaskModal extends Modal {
       start: today(), end: today(), note: '', done: false,
     }, existing ? Object.assign({}, existing) : {}, defaults || {});
     this.draft.quadrant = Number(this.draft.quadrant) || s.defaultQuadrant;
+    // “仅当天”以打开弹窗时所在的日期为准，而不是系统今天
+    this.anchorDate = (this.existing && this.existing.start) || this.draft.start || today();
+    this.isNewSingleDay = !this.existing && !!this.draft.start;
   }
 
   onOpen() {
@@ -1423,11 +1426,11 @@ class QTTaskModal extends Modal {
     const onlyToday = el('input');
     onlyToday.type = 'checkbox';
     onlyToday.checked = this.existing
-      ? (!!this.existing.start && this.existing.start === today() && this.existing.end === today())
-      : (this.draft.start === today() && this.draft.end === today());
+      ? (!!this.existing.start && this.existing.start === this.anchorDate && this.existing.end === this.anchorDate)
+      : this.isNewSingleDay;
     const onlyRow = el('label', 'qt-checkrow');
     onlyRow.appendChild(onlyToday);
-    onlyRow.appendChild(el('span', null, tr('仅今天（不用选时间段）', 'Today only (no date range)')));
+    onlyRow.appendChild(el('span', null, tr('仅当天（不用选时间段）', 'Single day (no date range)')));
     c.appendChild(onlyRow);
 
     // 起止日期（留空 = 未安排，会停在下方的收件箱里）
@@ -1449,7 +1452,9 @@ class QTTaskModal extends Modal {
     c.appendChild(quickRow);
     const refreshHint = () => {
       if (onlyToday.checked) {
-        hint.textContent = tr('仅今天 · 只安排在今天，不需要选择时间段', 'Today only · scheduled for today, no date range needed');
+        hint.textContent = this.anchorDate === today()
+          ? tr('仅今天 · 只安排在今天，不需要选择时间段', 'Today only · scheduled for today, no date range needed')
+          : tr('仅 ' + this.anchorDate + ' · 只安排在这一天，不需要选择时间段', 'Single day · ' + this.anchorDate + ' only, no date range needed');
         return;
       }
       if (!sIn.value) {
@@ -1468,7 +1473,7 @@ class QTTaskModal extends Modal {
     const syncToday = () => {
       dateField.style.display = onlyToday.checked ? 'none' : '';
       quickRow.style.display = onlyToday.checked ? 'none' : '';
-      if (onlyToday.checked) { sIn.value = today(); eIn.value = today(); }
+      if (onlyToday.checked) { sIn.value = this.anchorDate; eIn.value = this.anchorDate; }
       refreshHint();
     };
     onlyToday.addEventListener('change', syncToday);
@@ -1519,8 +1524,8 @@ class QTTaskModal extends Modal {
     const oldEnd = this.existing ? this.existing.end : '';
     let start, end;
     if (onlyToday && onlyToday.checked) {
-      // 仅今天：忽略日期输入，固定为今天单日
-      start = today(); end = start;
+      // 仅当天：固定为打开弹窗时所在的日期单日
+      start = this.anchorDate; end = start;
     } else {
       start = String(sIn.value || '').trim();
       end = String(eIn.value || '').trim();
