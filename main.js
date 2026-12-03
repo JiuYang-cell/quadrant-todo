@@ -964,9 +964,9 @@ module.exports = class QuadrantTodoPlugin extends Plugin {
       if (!b) continue;
       let q = 0;
       b[1].split('\n').forEach(line => {
-        const h = /^###\s+\S+\s+Q([1-4])/.exec(line.trim());
+        const h = /^###\s+\S+\s+Q([1-4])/.exec(line.trim()) || /^>\s*\[!qt-q([1-4])\]/.exec(line.trim());
         if (h) { q = Number(h[1]); return; }
-        const tm = /^\s*-\s+\[([ xX])\]\s+(.+)$/.exec(line);
+        const tm = /^\s*(?:>\s*)?-\s+\[([ xX])\]\s+(.+)$/.exec(line);
         if (!tm || !q) return;
         const title = tm[2].trim();
         if (!title || title === '（无）' || title === '(none)') return;
@@ -1014,17 +1014,16 @@ module.exports = class QuadrantTodoPlugin extends Plugin {
     quads.forEach(q => {
       const items = all.filter(t => t.quadrant === q.id)
         .sort((a, b) => Number(a.done) - Number(b.done) || a.createdAt - b.createdAt);
-      L.push('### ' + q.emoji + ' Q' + q.id + ' · ' + qname(q) + (UI_LANG === 'en' ? ' (' + qaxis(q) + ') ' : '（' + qaxis(q) + '）') + '[' + items.length + ']');
-      L.push('');
-      if (!items.length) L.push('- ' + tr('（无）', '(None)'));
+      L.push('> [!qt-q' + q.id + '] ' + q.emoji + ' Q' + q.id + ' · ' + qname(q) + (UI_LANG === 'en' ? ' (' + qaxis(q) + ') ' : '（' + qaxis(q) + '）') + '[' + items.length + ']');
+      if (!items.length) L.push('> - ' + tr('（无）', '(None)'));
       items.forEach(t => {
         const clock = t.done && t.doneAt ? formatClock(t.doneAt) : '';
-        L.push('- [' + (t.done ? 'x' : ' ') + '] ' + t.title +
+        L.push('> - [' + (t.done ? 'x' : ' ') + '] ' + t.title +
           (clock ? (UI_LANG === 'en' ? ' (done ' + clock + ')' : '（完成 ' + clock + '）') : ''));
         const meta = [];
         if (t.start !== t.end) meta.push(t.start + ' → ' + t.end);
         if (t.note) meta.push(t.note.replace(/\n/g, ' '));
-        if (meta.length) L.push('    - ' + meta.join(' · '));
+        if (meta.length) L.push('>     - ' + meta.join(' · '));
       });
       L.push('');
     });
@@ -1150,6 +1149,27 @@ module.exports = class QuadrantTodoPlugin extends Plugin {
   }
 
   // 新建或更新某一天的笔记；已有笔记只替换托管区块
+  async ensureDailyClass(file) {
+    if (!file) return;
+    let text = '';
+    try { text = await this.app.vault.read(file); } catch (e) { return; }
+    const end = text.indexOf('\n---', 3);
+    const head = end > 0 ? text.slice(0, end) : '';
+    if (/quadrant-daily/.test(head)) return;
+    try {
+      await this.app.fileManager.processFrontMatter(file, (fm) => {
+        const cc = fm.cssclasses;
+        if (Array.isArray(cc)) {
+          if (!cc.includes('quadrant-daily')) cc.push('quadrant-daily');
+        } else if (typeof cc === 'string' && cc.trim()) {
+          if (cc.split(/\s+/).indexOf('quadrant-daily') < 0) fm.cssclasses = cc + ' quadrant-daily';
+        } else {
+          fm.cssclasses = 'quadrant-daily';
+        }
+      });
+    } catch (e) { /* noop */ }
+  }
+
   async syncDailyNote(date) {
     const path = this.dailyNotePath(date);
     const block = await this.dailyBlock(date);
@@ -1158,10 +1178,11 @@ module.exports = class QuadrantTodoPlugin extends Plugin {
       await this.ensureFolder(cleanVaultFolder(this.data.settings.dailyFolder));
       let file = this.app.vault.getAbstractFileByPath(path);
       if (!file) {
-        const head = '---\ndate: ' + date + '\ntags: [quadrant-todo]\n---\n\n';
+        const head = '---\ndate: ' + date + '\ntags: [quadrant-todo]\ncssclasses: quadrant-daily\n---\n\n';
         file = await this.app.vault.create(path, head + block + '\n');
         return file;
       }
+      await this.ensureDailyClass(file);
       const old = await this.app.vault.read(file);
       if (old.indexOf(START) >= 0 && old.indexOf(END) >= 0) {
         const next = old.replace(/<!-- qt-daily:start -->[\s\S]*?<!-- qt-daily:end -->/, block);

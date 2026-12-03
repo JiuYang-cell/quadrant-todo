@@ -648,3 +648,56 @@
   font-style: italic;
   color: var(--text-muted);
 }
+/* ===== 每日笔记：与插件当日视图统一风格 ===== */
+.quadrant-daily { --file-line-width: 100%; }
+.quadrant-daily .markdown-preview-sizer { max-width: 100% !important; }
+
+.quadrant-daily .el-h2 h2 {
+  font-size: 16px; font-weight: 700; margin: 6px 0 10px; padding: 9px 12px;
+  background: var(--background-secondary); border: 1px solid var(--background-modifier-border);
+  border-radius: 10px;
+}
+
+.quadrant-daily .el-blockquote blockquote {
+  margin: 8px 0; padding: 8px 12px; border-left: 3px solid var(--interactive-accent);
+  background: var(--background-secondary); border-radius: 8px;
+  font-style: italic; color: var(--text-muted);
+}
+
+.quadrant-daily .callout[data-callout="summary"] {
+  border-radius: 10px; border: 1px solid var(--background-modifier-border);
+  background: var(--background-secondary);
+}
+
+.quadrant-daily .el-div:has(.callout[data-callout^="qt-q"]) {
+  width: calc(50% - 8px); float: left; margin: 4px; box-sizing: border-box;
+}
+.quadrant-daily .callout[data-callout^="qt-q"] {
+  border-radius: 10px; border: 1px solid rgba(var(--callout-color), 0.35);
+  background: var(--background-primary);
+}
+.quadrant-daily .callout[data-callout="qt-q1"] { --callout-color: 231, 76, 60; }
+.quadrant-daily .callout[data-callout="qt-q2"] { --callout-color: 39, 174, 96; }
+.quadrant-daily .callout[data-callout="qt-q3"] { --callout-color: 243, 156, 18; }
+.quadrant-daily .callout[data-callout="qt-q4"] { --callout-color: 52, 152, 219; }
+.quadrant-daily .callout[data-callout^="qt-q"] .callout-title {
+  font-size: 12px; font-weight: 700; padding: 7px 10px;
+  background: rgba(var(--callout-color), 0.10);
+}
+.quadrant-daily .callout[data-callout^="qt-q"] .callout-icon { display: none; }
+.quadrant-daily .callout[data-callout^="qt-q"] .callout-content { padding: 6px 10px 10px; }
+.quadrant-daily .callout[data-callout^="qt-q"] .callout-content ul {
+  list-style: none; padding-left: 0; margin: 0; display: grid; gap: 5px;
+}
+.quadrant-daily .callout[data-callout^="qt-q"] .callout-content li.task-list-item {
+  margin: 0; padding: 5px 8px; border-radius: 7px;
+  background: var(--background-secondary); border: 1px solid var(--background-modifier-border);
+}
+.quadrant-daily .callout[data-callout^="qt-q"] .callout-content li.task-list-item.is-checked {
+  opacity: 0.55; text-decoration: line-through;
+}
+.quadrant-daily .callout[data-callout^="qt-q"] .callout-content ul ul {
+  margin: 4px 0 0 18px; border: 0; background: transparent; padding: 0;
+  font-size: 11px; color: var(--text-faint);
+}
+.quadrant-daily .el-h3 { clear: both; }.quadrant-daily .metadata-property[data-property-key="cssclasses"] { display: none; }
