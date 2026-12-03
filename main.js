@@ -70,6 +70,45 @@ function formatClock(ts) {
   if (isNaN(d.getTime())) return '';
   return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
 }
+const ENCOURAGE_ZH = [
+  '先完成，再完美；今天只要向前一小步。',
+  '把大事拆小，把今天过好。',
+  '你不需要很厉害才能开始，开始了才会变厉害。',
+  '专注眼前这一件小事，进度会自己出现。',
+  '慢一点没关系，别停下来。',
+  '今天的努力，会在未来的某天回赠你。',
+  '先做十分钟，剩下的交给惯性。',
+  '与其焦虑一整天，不如先完成一件。',
+  '把能做的做好，就是很好的今天。',
+  '每一个勾选，都是给自己的小小肯定。',
+  '不必和别人比，只要比昨天的自己前进一步。',
+  '行动是治愈焦虑的良药。',
+  '今天也请温柔而坚定地对待自己。',
+  '完成一件小事，就离想要的生活近一点。',
+  '给自己一点耐心，成长需要时间。',
+];
+const ENCOURAGE_EN = [
+  'Done is better than perfect. Start with one small step today.',
+  'Break it down, and make today count.',
+  'You do not have to be great to start; you start to become great.',
+  'Focus on the next small thing and let progress follow.',
+  'Slow is fine. Just do not stop.',
+  'Today’s effort will come back to you one day.',
+  'Start with ten minutes; momentum will handle the rest.',
+  'One finished task beats a whole day of worry.',
+  'Doing what you can is a good day.',
+  'Every checked box is a small kindness to yourself.',
+  'Progress over perfection.',
+  'Action is the antidote to anxiety.',
+  'Be gentle and firm with yourself today.',
+  'One small win brings you closer to the life you want.',
+];
+function encouragementFor(date) {
+  const list = UI_LANG === 'en' ? ENCOURAGE_EN : ENCOURAGE_ZH;
+  let h = 0;
+  for (let i = 0; i < date.length; i++) h = (h * 31 + date.charCodeAt(i)) >>> 0;
+  return list[h % list.length];
+}
 function monthStart(y, m) { return y + '-' + pad(m) + '-01'; }
 function monthEnd(y, m) { return fmtDate(new Date(y, m, 0)); }
 function monthLabel(y, m) {
@@ -825,6 +864,8 @@ module.exports = class QuadrantTodoPlugin extends Plugin {
     const L = [];
     L.push('<!-- qt-daily:start -->');
     L.push('## ' + PLUGIN_NAME + ' · ' + date + (UI_LANG === 'en' ? ' ' : ' 周') + weekdayCn(date));
+    L.push('');
+    L.push('> 🌱 ' + encouragementFor(date));
     L.push('');
     L.push('> [!summary] 当日概览');
     L.push('> 共 ' + all.length + ' 项 · 已完成 ' + done + ' 项 · 完成率 ' +
