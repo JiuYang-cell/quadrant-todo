@@ -621,3 +621,21 @@
   .qt-root .qt-days { gap: 2px; }
   .qt-modal .qt-row { flex-direction: column; gap: 8px; }
 }
+
+/* 仅今天选项 */
+.qt-checkrow {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  margin: 0.15rem 0 0.35rem;
+  font-size: 0.86rem;
+  color: var(--text-muted);
+  cursor: pointer;
+  user-select: none;
+}
+.qt-checkrow input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--interactive-accent);
+}

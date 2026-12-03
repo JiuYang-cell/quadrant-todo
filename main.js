@@ -65,6 +65,11 @@ function diffDays(a, b) {
   return Math.round((parseDate(b) - parseDate(a)) / 86400000);
 }
 function today() { return fmtDate(new Date()); }
+function formatClock(ts) {
+  const d = new Date(Number(ts) || 0);
+  if (isNaN(d.getTime())) return '';
+  return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+}
 function monthStart(y, m) { return y + '-' + pad(m) + '-01'; }
 function monthEnd(y, m) { return fmtDate(new Date(y, m, 0)); }
 function monthLabel(y, m) {
@@ -160,6 +165,7 @@ function normTask(t) {
     quadrant: (q >= 1 && q <= 4) ? q : 2,
     start, end,
     done: !!t.done,
+    doneAt: Number(t.doneAt) || 0,
     note: t.note ? String(t.note) : '',
     createdAt: Number(t.createdAt) || Date.now(),
   };
@@ -832,7 +838,9 @@ module.exports = class QuadrantTodoPlugin extends Plugin {
       L.push('');
       if (!items.length) L.push('- （无）');
       items.forEach(t => {
-        L.push('- [' + (t.done ? 'x' : ' ') + '] ' + t.title);
+        const clock = t.done && t.doneAt ? formatClock(t.doneAt) : '';
+        L.push('- [' + (t.done ? 'x' : ' ') + '] ' + t.title +
+          (clock ? '（完成 ' + clock + '）' : ''));
         const meta = [];
         if (t.start !== t.end) meta.push(t.start + ' → ' + t.end);
         if (t.note) meta.push(t.note.replace(/\n/g, ' '));
@@ -897,6 +905,20 @@ module.exports = class QuadrantTodoPlugin extends Plugin {
       new Notice(PLUGIN_NAME + ': 写入每日详情失败 ' + path + ' — ' + (e && e.message || e));
       return null;
     }
+  }
+
+  // 事项变化（完成 / 改期 / 改名）后，把涉及的每一天的详情笔记都刷新
+  async syncDailyForTask(task, oldStart, oldEnd) {
+    if (!task || this.data.settings.autoSyncDaily === false) return;
+    const dates = new Set();
+    const addRange = (s, e) => {
+      if (!s || !e) return;
+      let d = s, guard = 0;
+      while (d <= e && guard++ < 400) { dates.add(d); d = addDays(d, 1); }
+    };
+    addRange(oldStart, oldEnd);
+    addRange(task.start, task.end);
+    for (const d of Array.from(dates).sort()) await this.syncDailyNote(d);
   }
 
   // 给所有已有事项 / 复盘的日期批量补建笔记（设置页按钮用）
@@ -1027,6 +1049,17 @@ class QTTaskModal extends Modal {
     });
     field('四象限级别（必选）', picker);
 
+    // 仅今天：勾选后不用再选起止日期
+    const onlyToday = el('input');
+    onlyToday.type = 'checkbox';
+    onlyToday.checked = this.existing
+      ? (!!this.existing.start && this.existing.start === today() && this.existing.end === today())
+      : (this.draft.start === today() && this.draft.end === today());
+    const onlyRow = el('label', 'qt-checkrow');
+    onlyRow.appendChild(onlyToday);
+    onlyRow.appendChild(el('span', null, '仅今天（不用选时间段）'));
+    c.appendChild(onlyRow);
+
     // 起止日期（留空 = 未安排，会停在下方的收件箱里）
     const row = el('div', 'qt-row');
     const sIn = el('input', 'qt-input'); sIn.type = 'date'; sIn.value = this.draft.start || '';
@@ -1034,7 +1067,7 @@ class QTTaskModal extends Modal {
     const sWrap = el('div', 'qt-col'); sWrap.appendChild(el('small', 'qt-sub', '开始')); sWrap.appendChild(sIn);
     const eWrap = el('div', 'qt-col'); eWrap.appendChild(el('small', 'qt-sub', '结束（同开始=单日）')); eWrap.appendChild(eIn);
     row.appendChild(sWrap); row.appendChild(eWrap);
-    field('起止日期（留空＝未安排；结束晚于开始即在月历上显示横条）', row);
+    const dateField = field('起止日期（留空＝未安排；结束晚于开始即在月历上显示横条）', row);
 
     const hint = el('div', 'qt-hint', '');
     c.appendChild(hint);
@@ -1045,6 +1078,10 @@ class QTTaskModal extends Modal {
     quickRow.appendChild(quick);
     c.appendChild(quickRow);
     const refreshHint = () => {
+      if (onlyToday.checked) {
+        hint.textContent = '仅今天 · 只安排在今天，不需要选择时间段';
+        return;
+      }
       if (!sIn.value) {
         hint.textContent = '未安排 · 事项会停在下方的「未安排」区，拖到日历上即可排期';
         return;
@@ -1057,6 +1094,15 @@ class QTTaskModal extends Modal {
     sIn.addEventListener('change', refreshHint);
     eIn.addEventListener('change', refreshHint);
     refreshHint();
+
+    const syncToday = () => {
+      dateField.style.display = onlyToday.checked ? 'none' : '';
+      quickRow.style.display = onlyToday.checked ? 'none' : '';
+      if (onlyToday.checked) { sIn.value = today(); eIn.value = today(); }
+      refreshHint();
+    };
+    onlyToday.addEventListener('change', syncToday);
+    syncToday();
 
     // 备注
     const note = el('textarea', 'qt-input qt-textarea');
@@ -1087,36 +1133,48 @@ class QTTaskModal extends Modal {
     actions.appendChild(cancel);
     const save = el('button', 'qt-btn qt-btn-primary', '保存');
     save.type = 'button';
-    save.addEventListener('click', () => this.commit(title, sIn, eIn, note));
+    save.addEventListener('click', () => this.commit(title, sIn, eIn, note, onlyToday));
     actions.appendChild(save);
     c.appendChild(actions);
 
     title.addEventListener('keydown', e => {
-      if (e.key === 'Enter') this.commit(title, sIn, eIn, note);
+      if (e.key === 'Enter') this.commit(title, sIn, eIn, note, onlyToday);
     });
   }
 
-  commit(title, sIn, eIn, note) {
+  commit(title, sIn, eIn, note, onlyToday) {
     const t = title.value.trim();
     if (!t) { new Notice('请填写事项标题'); title.focus(); return; }
-    let start = String(sIn.value || '').trim();
-    let end = String(eIn.value || '').trim();
-    if (!start) {
-      start = ''; end = '';                 // 未安排
+    const oldStart = this.existing ? this.existing.start : '';
+    const oldEnd = this.existing ? this.existing.end : '';
+    let start, end;
+    if (onlyToday && onlyToday.checked) {
+      // 仅今天：忽略日期输入，固定为今天单日
+      start = today(); end = start;
     } else {
-      if (!end) end = start;
-      if (end < start) { const tmp = start; start = end; end = tmp; }
+      start = String(sIn.value || '').trim();
+      end = String(eIn.value || '').trim();
+      if (!start) {
+        start = ''; end = '';                 // 未安排
+      } else {
+        if (!end) end = start;
+        if (end < start) { const tmp = start; start = end; end = tmp; }
+      }
     }
     const patch = {
       title: t, quadrant: Number(this.draft.quadrant) || 2,
-      start, end, note: note.value.trim(), done: !!this.draft.done,
+      start, end, note: note.value.trim(),
+      done: !!this.draft.done,
+      doneAt: this.draft.done ? (Number(this.draft.doneAt) || 0) : 0,
     };
     if (this.existing) {
       Object.assign(this.existing, patch);
     } else {
       this.plugin.data.tasks.push(Object.assign({ id: uid(), createdAt: Date.now() }, patch));
     }
+    const task = this.existing || this.plugin.data.tasks[this.plugin.data.tasks.length - 1];
     this.plugin.persist();
+    this.plugin.syncDailyForTask(task, oldStart, oldEnd);
     this.close();
   }
 
@@ -1236,7 +1294,9 @@ class QuadrantTodoView extends ItemView {
   toggleDone(task, ev) {
     if (ev) ev.stopPropagation();
     task.done = !task.done;
+    task.doneAt = task.done ? Date.now() : 0;
     this.plugin.persist();
+    this.plugin.syncDailyForTask(task);
   }
 
   /* ---- 工具条 ---- */
