@@ -15,6 +15,7 @@
 
 const {
   Plugin, ItemView, Modal, Notice, PluginSettingTab, Setting, requestUrl,
+  AbstractInputSuggest, TFolder,
 } = require('obsidian');
 
 const VIEW_TYPE = 'quadrant-todo-view';
@@ -37,6 +38,8 @@ const DEFAULT_SETTINGS = {
   showHolidays: true,    // 月历上显示法定节假日与节气
   uiLang: 'auto',        // auto=跟随 Obsidian 系统语言 | zh | en
   dailyFolder: '四象限计划/每日详情',  // 每日详情笔记存放目录（相对库根）
+  dataRoot: '四象限计划',                 // 数据根路径（相对库根）
+  dataSubPath: '数据',                    // 数据子路径（相对根路径）
   dataFile: '四象限计划/数据/quadrant-todo.json', // 库内数据文件：重装/换设备也能读回
   autoSyncDaily: true,   // 打开/刷新当日详情时自动同步笔记
   quads: DEFAULT_QUADS.map(q => Object.assign({}, q)),
@@ -177,6 +180,14 @@ function normSettings(s) {
   if (['auto', 'zh', 'en'].indexOf(s.uiLang) >= 0) out.uiLang = s.uiLang;
   if (typeof s.dailyFolder === 'string') out.dailyFolder = cleanVaultFolder(s.dailyFolder);
   if (typeof s.dataFile === 'string') out.dataFile = cleanVaultFile(s.dataFile, 'json');
+  if (typeof s.dataRoot === 'string') out.dataRoot = cleanVaultFolder(s.dataRoot);
+  if (typeof s.dataSubPath === 'string') out.dataSubPath = cleanVaultFolder(s.dataSubPath);
+  // 兼容旧版本：只有 dataFile 时，按「根目录 / 子目录 / 文件名」拆分
+  if (s.dataRoot === undefined && typeof s.dataFile === 'string') {
+    const parts = cleanVaultFile(s.dataFile, 'json').split('/');
+    if (parts.length > 1) out.dataRoot = parts[0];
+    if (parts.length > 2) out.dataSubPath = parts.slice(1, -1).join('/');
+  }
   if (typeof s.autoSyncDaily === 'boolean') out.autoSyncDaily = s.autoSyncDaily;
   if (Array.isArray(s.quads) && s.quads.length === 4) {
     s.quads.forEach((q, i) => {
@@ -739,7 +750,11 @@ module.exports = class QuadrantTodoPlugin extends Plugin {
    * 只要库里有这个文件，onload 就能自动读回全部事项、复盘与设置。
    * ------------------------------------------------ */
   dataPath() {
-    return cleanVaultFile(this.data.settings.dataFile, 'json');
+    const s = this.data.settings || {};
+    const root = cleanVaultFolder(s.dataRoot);
+    const sub = cleanVaultFolder(s.dataSubPath);
+    if (root) return cleanVaultFile(root + (sub ? '/' + sub : '') + '/quadrant-todo.json', 'json');
+    return cleanVaultFile(s.dataFile, 'json');
   }
 
   // 串行写队列：并发 persist 时，旧快照不会后写覆盖新数据
@@ -2406,6 +2421,44 @@ class QuadrantTodoView extends ItemView {
 
 /* ---------------- 设置界面 ---------------- */
 
+// 路径输入提示：借用 Obsidian 的 AbstractInputSuggest，列出库内文件夹/文件
+const QtSuggestBase = AbstractInputSuggest || class {
+  constructor(app, inputEl) { this.app = app; this.inputEl = inputEl; }
+  setValue(v) { if (this.inputEl) this.inputEl.value = v; }
+  close() {}
+};
+
+class QtPathSuggest extends QtSuggestBase {
+  constructor(app, inputEl, opts) {
+    super(app, inputEl);
+    this.mode = (opts && opts.mode) || 'folder';
+    this.root = (opts && opts.root) || (() => '');
+  }
+  getSuggestions(query) {
+    const q = String(query || '').toLowerCase();
+    const root = this.mode === 'relative' ? cleanVaultFolder(this.root()) : '';
+    let paths = this.app.vault.getAllLoadedFiles()
+      .filter(f => f instanceof TFolder || (this.mode === 'relative' && f.extension === 'json'))
+      .map(f => f.path);
+    if (this.mode === 'relative') {
+      if (!root) return [];
+      paths = paths
+        .filter(p => p === root || p.startsWith(root + '/'))
+        .map(p => (p === root ? '' : p.slice(root.length + 1)))
+        .filter(Boolean);
+    }
+    return paths.filter(p => p.toLowerCase().includes(q)).slice(0, 25);
+  }
+  renderSuggestion(path, elem) { elem.setText(path); }
+  selectSuggestion(path) {
+    if (this.inputEl) {
+      this.inputEl.value = path;
+      this.inputEl.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+    this.close();
+  }
+}
+
 class QTSettingTab extends PluginSettingTab {
   constructor(app, plugin) {
     super(app, plugin);
@@ -2511,16 +2564,41 @@ class QTSettingTab extends PluginSettingTab {
     c.appendChild(el('h3', 'qt-h3', '本地数据'));
     c.appendChild(el('p', 'qt-set-desc', '任务、复盘与设置保存在 Vault 内的 JSON 文件里，不在插件目录中。把插件发布/重装到别的库后，只要把这个文件放进库里，打开插件就会自动读回数据。'));
 
+    const syncDataFile = () => {
+      const root = cleanVaultFolder(s.dataRoot);
+      const sub = cleanVaultFolder(s.dataSubPath);
+      s.dataFile = cleanVaultFile(root + (sub ? '/' + sub : '') + '/quadrant-todo.json', 'json');
+    };
+
     new Setting(c)
-      .setName('数据文件')
-      .setDesc('相对库根目录的 .json 路径；修改后会自动把当前数据写入新位置')
-      .addText(tx => tx
-        .setPlaceholder('四象限计划/数据/quadrant-todo.json')
-        .setValue(s.dataFile)
-        .onChange(v => {
-          s.dataFile = cleanVaultFile(v, 'json');
-          saveSoon();
-        }));
+      .setName('数据根路径')
+      .setDesc('Vault 内的数据根目录，默认「四象限计划」；输入时会提示已有文件夹')
+      .addText(tx => {
+        tx.setPlaceholder('四象限计划')
+          .setValue(s.dataRoot || '')
+          .onChange(v => {
+            s.dataRoot = cleanVaultFolder(v);
+            syncDataFile();
+            saveSoon();
+          });
+        new QtPathSuggest(this.app, tx.inputEl, { mode: 'folder' });
+      });
+
+    new Setting(c)
+      .setName('数据子路径')
+      .setDesc('根路径下的子目录，默认「数据」；最终文件为 <根>/<子>/quadrant-todo.json')
+      .addText(tx => {
+        tx.setPlaceholder('数据')
+          .setValue(s.dataSubPath || '')
+          .onChange(v => {
+            s.dataSubPath = cleanVaultFolder(v);
+            syncDataFile();
+            saveSoon();
+          });
+        new QtPathSuggest(this.app, tx.inputEl, { mode: 'relative', root: () => s.dataRoot });
+      });
+
+    c.appendChild(el('p', 'qt-set-desc', '当前数据文件：' + this.plugin.dataPath()));
 
     new Setting(c)
       .setName('重新载入 / 立即导出')
@@ -2531,7 +2609,7 @@ class QTSettingTab extends PluginSettingTab {
       }))
       .addButton(b => b.setButtonText('导出到文件').onClick(() => {
         this.plugin.writeVaultData();
-        new Notice(PLUGIN_NAME + ': 已导出到 ' + s.dataFile);
+        new Notice(PLUGIN_NAME + ': 已导出到 ' + this.plugin.dataPath());
       }));
 
     new Setting(c)
