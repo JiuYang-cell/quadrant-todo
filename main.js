@@ -2447,6 +2447,24 @@ class QuadrantTodoView extends ItemView {
       const q = this.plugin.quadById(id);
       const items = list.filter(t => t.quadrant === id);
       const card = el('div', 'qt-quad qt-' + q.key);
+      card.dataset.dropLabel = tr('松开移到这里', 'Drop here');
+      card.addEventListener('dragover', (ev) => {
+        ev.preventDefault();
+        if (ev.dataTransfer) ev.dataTransfer.dropEffect = 'move';
+        card.classList.add('qt-drop');
+      });
+      card.addEventListener('dragleave', (ev) => {
+        if (!card.contains(ev.relatedTarget)) card.classList.remove('qt-drop');
+      });
+      card.addEventListener('drop', (ev) => {
+        ev.preventDefault();
+        card.classList.remove('qt-drop');
+        const taskId = (ev.dataTransfer && ev.dataTransfer.getData('text/plain')) || this._dragTaskId;
+        const task = this.plugin.data.tasks.find(t => t.id === taskId);
+        if (!task || task.quadrant === id) return;
+        task.quadrant = id;
+        this.plugin.persist();
+      });
 
       const hd = el('div', 'qt-quad-head');
       hd.appendChild(el('span', 'qt-quad-emoji', q.emoji));
@@ -2465,6 +2483,21 @@ class QuadrantTodoView extends ItemView {
       if (!items.length) body.appendChild(el('div', 'qt-empty', '暂无事项，点右上角 + 添加'));
       items.forEach(t => {
         const row = el('div', 'qt-task' + (t.done ? ' is-done' : ''));
+        row.draggable = true;
+        row.dataset.taskId = t.id;
+        row.addEventListener('dragstart', (ev) => {
+          this._dragTaskId = t.id;
+          row.classList.add('qt-dragging');
+          if (ev.dataTransfer) {
+            ev.dataTransfer.effectAllowed = 'move';
+            ev.dataTransfer.setData('text/plain', t.id);
+          }
+        });
+        row.addEventListener('dragend', () => {
+          row.classList.remove('qt-dragging');
+          this._dragTaskId = '';
+          this.containerEl.querySelectorAll('.qt-quad.qt-drop').forEach(c => c.classList.remove('qt-drop'));
+        });
         const cb = el('input', 'qt-cb');
         cb.type = 'checkbox'; cb.checked = !!t.done;
         cb.addEventListener('click', ev => this.toggleDone(t, ev));
