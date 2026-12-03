@@ -466,6 +466,36 @@ function t(s) {
   return out;
 }
 const tr = (zh, en) => (UI_LANG === 'en' ? en : zh);
+const QUAD_EN = {
+  '立即做': 'Do now',
+  '计划做': 'Schedule',
+  '委托 / 简化': 'Delegate / simplify',
+  '减少 / 放弃': 'Eliminate',
+};
+const AXIS_EN = {
+  '重要 × 紧急': 'Important × Urgent',
+  '重要 × 不紧急': 'Important × Not urgent',
+  '不重要 × 紧急': 'Not important × Urgent',
+  '不重要 × 不紧急': 'Not important × Not urgent',
+};
+const qname = (q) => (UI_LANG === 'en' ? (QUAD_EN[q.name] || q.name) : q.name);
+const qaxis = (q) => (UI_LANG === 'en' ? (AXIS_EN[q.axis] || q.axis) : q.axis);
+const MARK_EN = {
+  '小寒': 'Minor Cold', '大寒': 'Major Cold', '立春': 'Start of Spring', '雨水': 'Rain Water',
+  '惊蛰': 'Awakening of Insects', '春分': 'Spring Equinox', '清明': 'Pure Brightness', '谷雨': 'Grain Rain',
+  '立夏': 'Start of Summer', '小满': 'Grain Buds', '芒种': 'Grain in Ear', '夏至': 'Summer Solstice',
+  '小暑': 'Minor Heat', '大暑': 'Major Heat', '立秋': 'Start of Autumn', '处暑': 'End of Heat',
+  '白露': 'White Dew', '秋分': 'Autumn Equinox', '寒露': 'Cold Dew', '霜降': 'Frost Descent',
+  '立冬': 'Start of Winter', '小雪': 'Minor Snow', '大雪': 'Major Snow', '冬至': 'Winter Solstice',
+  '元旦': 'New Year', '情人节': 'Valentine’s Day', '妇女节': 'Women’s Day', '植树节': 'Arbor Day',
+  '愚人节': 'April Fools’ Day', '劳动节': 'Labour Day', '青年节': 'Youth Day', '儿童节': 'Children’s Day',
+  '建党节': 'Party Day', '建军节': 'Army Day', '教师节': 'Teachers’ Day', '国庆节': 'National Day',
+  '平安夜': 'Christmas Eve', '圣诞节': 'Christmas',
+  '春节': 'Spring Festival', '清明节': 'Qingming', '端午节': 'Dragon Boat', '中秋节': 'Mid-Autumn',
+  '国庆节、中秋节': 'National Day / Mid-Autumn',
+  '休': 'Off', '调休上班': 'Work',
+};
+const markText = (s) => (UI_LANG === 'en' ? (MARK_EN[s] || t(s)) : s);
 
 // 用户内容（任务标题、备注、象限名…）不参与自动翻译
 const LOCALIZE_SKIP = [
@@ -634,7 +664,7 @@ function dayMarks(date) {
 }
 // 日期格/详情页顶部展示的一行文字
 function marksText(date) {
-  return dayMarks(date).map(x => x.text).join(' · ');
+  return dayMarks(date).map(x => markText(x.text)).join(' · ');
 }
 
 /* ---------------- 插件主体 ---------------- */
@@ -876,7 +906,7 @@ module.exports = class QuadrantTodoPlugin extends Plugin {
     quads.forEach(q => {
       const items = all.filter(t => t.quadrant === q.id)
         .sort((a, b) => Number(a.done) - Number(b.done) || a.createdAt - b.createdAt);
-      L.push('### ' + q.emoji + ' Q' + q.id + ' · ' + q.name + (UI_LANG === 'en' ? ' (' + q.axis + ') ' : '（' + q.axis + '）') + '[' + items.length + ']');
+      L.push('### ' + q.emoji + ' Q' + q.id + ' · ' + qname(q) + (UI_LANG === 'en' ? ' (' + qaxis(q) + ') ' : '（' + qaxis(q) + '）') + '[' + items.length + ']');
       L.push('');
       if (!items.length) L.push('- ' + tr('（无）', '(None)'));
       items.forEach(t => {
@@ -1077,8 +1107,8 @@ class QTTaskModal extends Modal {
       b.type = 'button';
       b.appendChild(el('span', 'qt-pick-emoji', q.emoji));
       const tx = el('span', 'qt-pick-txt');
-      tx.appendChild(el('strong', null, 'Q' + q.id + ' ' + q.name));
-      tx.appendChild(el('small', null, q.axis));
+      tx.appendChild(el('strong', null, 'Q' + q.id + ' ' + qname(q)));
+      tx.appendChild(el('small', null, qaxis(q)));
       b.appendChild(tx);
       b.addEventListener('click', () => {
         this.draft.quadrant = q.id;
@@ -1389,7 +1419,7 @@ class QuadrantTodoView extends ItemView {
     bar.appendChild(row);
 
     const hint = el('div', 'qt-toolbar-hint');
-    hint.textContent = '点日期数字进入当日详情 · 点格子右上角 + 新建 · 事项可直接拖动改期，横条拖两端改时长 · 拖到下方「未安排」可取消排期 · 任一处修改，月历与详情实时联动';
+    hint.textContent = tr('点日期数字进入当日详情 · 点格子右上角 + 新建 · 事项可直接拖动改期，横条拖两端改时长 · 拖到下方「未安排」可取消排期 · 任一处修改，月历与详情实时联动', 'Click a date number for the day view · + on a cell adds a task · drag tasks to reschedule · drag bar edges to resize · drag below to unschedule · calendar and day view stay in sync');
     bar.appendChild(hint);
     return bar;
   }
@@ -1399,10 +1429,14 @@ class QuadrantTodoView extends ItemView {
     const s = this.plugin.data.settings;
     const wrap = el('div', 'qt-month');
 
-    const names = ['日', '一', '二', '三', '四', '五', '六'];
+    const names = UI_LANG === 'en'
+      ? ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
+      : ['日', '一', '二', '三', '四', '五', '六'];
     const head = el('div', 'qt-weekhead');
     for (let i = 0; i < 7; i++) {
-      head.appendChild(el('div', 'qt-wh', '周' + names[(s.weekStart + i) % 7]));
+      head.appendChild(el('div', 'qt-wh', UI_LANG === 'en'
+        ? names[(s.weekStart + i) % 7]
+        : '周' + names[(s.weekStart + i) % 7]));
     }
     wrap.appendChild(head);
 
@@ -1471,8 +1505,8 @@ class QuadrantTodoView extends ItemView {
         const marks = s.showHolidays === false ? [] : dayMarks(date);
         if (marks.length) {
           const mk = el('div', 'qt-fest qt-fest-' + marks[0].kind,
-            marks.slice(0, 2).map(x => x.text).join(' · '));
-          mk.title = marks.map(x => x.text).join(' · ');
+            marks.slice(0, 2).map(x => markText(x.text)).join(' · '));
+          mk.title = marks.map(x => markText(x.text)).join(' · ');
           cell.appendChild(mk);
           if (marks.some(x => x.kind === 'off' || x.kind === 'off-soft')) cell.classList.add('is-off');
           if (marks.some(x => x.kind === 'work')) cell.classList.add('is-work');
@@ -1517,7 +1551,7 @@ class QuadrantTodoView extends ItemView {
         // 只有真实端点才给拉伸手柄，避免误改被周边界截断的事项
         if (!sg.cutL) bar.appendChild(el('div', 'qt-bar-h h-l', ''));
         if (!sg.cutR) bar.appendChild(el('div', 'qt-bar-h h-r', ''));
-        bar.title = sg.t.title + '｜' + sg.t.start + ' → ' + sg.t.end + '｜Q' + q.id + ' ' + q.name +
+        bar.title = sg.t.title + '｜' + sg.t.start + ' → ' + sg.t.end + '｜Q' + q.id + ' ' + qname(q) +
           '\n左右拖动改日期 · 拖两端改时长 · 点击编辑';
 
         // 悬停时高亮它覆盖的日期格，直观确认「对齐了哪几天」
@@ -1547,7 +1581,7 @@ class QuadrantTodoView extends ItemView {
     s.quads.forEach(q => {
       const i = el('span', 'qt-lg qt-' + q.key);
       i.appendChild(el('i', 'qt-dot'));
-      i.appendChild(el('span', null, q.emoji + ' Q' + q.id + ' ' + q.name));
+      i.appendChild(el('span', null, q.emoji + ' Q' + q.id + ' ' + qname(q)));
       legend.appendChild(i);
     });
     wrap.appendChild(legend);
@@ -1565,7 +1599,7 @@ class QuadrantTodoView extends ItemView {
     cb.addEventListener('click', ev => this.toggleDone(t, ev));
     c.appendChild(cb);
     c.appendChild(el('span', 'qt-chip-txt', t.title));
-    c.title = t.title + '\nQ' + q.id + ' ' + q.name + '｜' +
+    c.title = t.title + '\nQ' + q.id + ' ' + qname(q) + '｜' +
       (t.start ? (t.start + (t.end !== t.start ? ' → ' + t.end : '')) : '未安排') +
       '\n拖动可改期 · 点击编辑';
     this.bindChipDrag(c, t);
@@ -1799,7 +1833,7 @@ class QuadrantTodoView extends ItemView {
     const quad = el('select', 'qt-quickadd-quad');
     quad.title = en ? 'Quadrant level' : '四象限级别';
     s.quads.forEach(q => {
-      const o = el('option', null, q.emoji + ' Q' + q.id + ' ' + q.name);
+      const o = el('option', null, q.emoji + ' Q' + q.id + ' ' + qname(q));
       o.value = String(q.id);
       quad.appendChild(o);
     });
@@ -1988,8 +2022,8 @@ class QuadrantTodoView extends ItemView {
       const card = el('div', 'qt-sum qt-' + q.key);
       const h = el('div', 'qt-sum-head');
       h.appendChild(el('span', 'qt-quad-emoji', q.emoji));
-      h.appendChild(el('strong', null, 'Q' + q.id + ' ' + q.name));
-      h.appendChild(el('small', 'qt-sum-axis', q.axis));
+      h.appendChild(el('strong', null, 'Q' + q.id + ' ' + qname(q)));
+      h.appendChild(el('small', 'qt-sum-axis', qaxis(q)));
       card.appendChild(h);
       const nums = el('div', 'qt-sum-nums');
       nums.appendChild(el('span', null, '共 ' + items.length + ' 项'));
@@ -2046,7 +2080,7 @@ class QuadrantTodoView extends ItemView {
       const items = tasks.filter(t => t.quadrant === q.id)
         .sort((a, b) => a.start.localeCompare(b.start) || a.createdAt - b.createdAt);
       const g = el('div', 'qt-group qt-' + q.key);
-      g.appendChild(el('div', 'qt-group-head', q.emoji + ' Q' + q.id + ' ' + q.name + '　(' + items.length + ')'));
+      g.appendChild(el('div', 'qt-group-head', q.emoji + ' Q' + q.id + ' ' + qname(q) + '　(' + items.length + ')'));
       if (!items.length) g.appendChild(el('div', 'qt-empty', '无'));
       items.forEach(t => {
         const r = el('div', 'qt-group-item' + (t.done ? ' is-done' : ''));
@@ -2110,8 +2144,8 @@ class QuadrantTodoView extends ItemView {
       const hd = el('div', 'qt-quad-head');
       hd.appendChild(el('span', 'qt-quad-emoji', q.emoji));
       const tt = el('div', 'qt-quad-title');
-      tt.appendChild(el('strong', null, 'Q' + q.id + ' · ' + q.name));
-      tt.appendChild(el('small', null, q.axis));
+      tt.appendChild(el('strong', null, 'Q' + q.id + ' · ' + qname(q)));
+      tt.appendChild(el('small', null, qaxis(q)));
       hd.appendChild(tt);
       hd.appendChild(el('span', 'qt-quad-count', items.length + ' 项'));
       const plus = el('button', 'qt-plus qt-plus-lg', '+');
@@ -2193,8 +2227,8 @@ class QuadrantTodoView extends ItemView {
       const card = el('div', 'qt-sum qt-' + q.key);
       const hd = el('div', 'qt-sum-head');
       hd.appendChild(el('span', 'qt-quad-emoji', q.emoji));
-      hd.appendChild(el('strong', null, 'Q' + q.id + ' ' + q.name));
-      hd.appendChild(el('small', 'qt-sum-axis', q.axis));
+      hd.appendChild(el('strong', null, 'Q' + q.id + ' ' + qname(q)));
+      hd.appendChild(el('small', 'qt-sum-axis', qaxis(q)));
       card.appendChild(hd);
       const nums = el('div', 'qt-sum-nums');
       nums.appendChild(el('span', null, '共 ' + items.length + ' 项'));
@@ -2224,7 +2258,7 @@ class QuadrantTodoView extends ItemView {
       const r = items.length ? Math.round(d / items.length * 100) : 0;
       const pct = tasks.length ? Math.round(items.length / tasks.length * 100) : 0;
       const row = el('tr', 'qt-' + q.key);
-      row.appendChild(el('td', null, q.emoji + ' Q' + q.id + ' ' + q.name));
+      row.appendChild(el('td', null, q.emoji + ' Q' + q.id + ' ' + qname(q)));
       [items.length, d, items.length - d, r + '%', pct + '%'].forEach(v => row.appendChild(el('td', null, String(v))));
       tbody.appendChild(row);
     });
@@ -2242,7 +2276,7 @@ class QuadrantTodoView extends ItemView {
       const items = tasks.filter(t => t.quadrant === q.id)
         .sort((a, b) => a.start.localeCompare(b.start) || a.createdAt - b.createdAt);
       const g = el('div', 'qt-group qt-' + q.key);
-      g.appendChild(el('div', 'qt-group-head', q.emoji + ' Q' + q.id + ' ' + q.name + '　(' + items.length + ')'));
+      g.appendChild(el('div', 'qt-group-head', q.emoji + ' Q' + q.id + ' ' + qname(q) + '　(' + items.length + ')'));
       if (!items.length) g.appendChild(el('div', 'qt-empty', '无'));
       items.forEach(t => {
         const r = el('div', 'qt-group-item' + (t.done ? ' is-done' : ''));
@@ -2319,7 +2353,7 @@ class QTSettingTab extends PluginSettingTab {
     new Setting(c)
       .setName('新建事项的默认象限')
       .addDropdown(dd => {
-        s.quads.forEach(q => dd.addOption(String(q.id), 'Q' + q.id + ' ' + q.name));
+        s.quads.forEach(q => dd.addOption(String(q.id), 'Q' + q.id + ' ' + qname(q)));
         dd.setValue(String(s.defaultQuadrant));
         dd.onChange(v => { s.defaultQuadrant = Number(v); this.plugin.persist(); });
       });
@@ -2418,7 +2452,7 @@ class QTSettingTab extends PluginSettingTab {
 
     s.quads.forEach((q, i) => {
       const st = new Setting(c)
-        .setName('Q' + q.id + ' · ' + q.axis)
+        .setName('Q' + q.id + ' · ' + qaxis(q))
         .setDesc('象限 ' + q.id + ' 的显示名称与颜色');
 
       const name = el('input', 'qt-set-input');
