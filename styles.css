@@ -728,3 +728,20 @@
   border-radius: 6px;
   pointer-events: none;
 }
+/* 每日视图：未安排事项 */
+.qt-root .qt-inbox {
+  margin: 10px 0 4px;
+  padding: 8px 10px 10px;
+  border: 1px dashed var(--background-modifier-border);
+  border-radius: 10px;
+  background: var(--background-secondary);
+}
+.qt-root .qt-inbox-head {
+  display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap;
+  padding: 2px 2px 8px;
+}
+.qt-root .qt-inbox-head strong { font-size: 12px; }
+.qt-root .qt-inbox-count { font-size: 11px; color: var(--text-muted); }
+.qt-root .qt-inbox-hint { margin-left: auto; font-size: 11px; color: var(--text-faint); }
+.qt-root .qt-inbox-body { display: flex; flex-wrap: wrap; gap: 6px; }
+.qt-root .qt-inbox-task { flex: 1 1 240px; margin: 0; }

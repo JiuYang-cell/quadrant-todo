@@ -2437,6 +2437,55 @@ class QuadrantTodoView extends ItemView {
     wrap.appendChild(banner);
 
     // 轴标注
+    // 未安排事项：可拖到任意象限，落到当天
+    const unscheduled = this.plugin.data.tasks.filter(t => !t.start || !t.end);
+    const inbox = el('div', 'qt-inbox');
+    const inboxHead = el('div', 'qt-inbox-head');
+    inboxHead.appendChild(el('strong', null, tr('未安排事项', 'Unscheduled')));
+    inboxHead.appendChild(el('span', 'qt-inbox-count', unscheduled.length + tr(' 项', '')));
+    inboxHead.appendChild(el('span', 'qt-inbox-hint', tr('拖到右侧四象限即可安排到当天', 'Drag into a quadrant to schedule it')));
+    inbox.appendChild(inboxHead);
+    const inboxBody = el('div', 'qt-inbox-body');
+    if (!unscheduled.length) {
+      inboxBody.appendChild(el('div', 'qt-empty', tr('没有未安排的事项', 'Nothing unscheduled')));
+    }
+    unscheduled.forEach(t => {
+      const row = el('div', 'qt-task qt-inbox-task' + (t.done ? ' is-done' : ''));
+      row.draggable = true;
+      row.dataset.taskId = t.id;
+      row.addEventListener('dragstart', (ev) => {
+        this._dragTaskId = t.id;
+        row.classList.add('qt-dragging');
+        if (ev.dataTransfer) {
+          ev.dataTransfer.effectAllowed = 'move';
+          ev.dataTransfer.setData('text/plain', t.id);
+        }
+      });
+      row.addEventListener('dragend', () => {
+        row.classList.remove('qt-dragging');
+        this._dragTaskId = '';
+        this.containerEl.querySelectorAll('.qt-quad.qt-drop').forEach(c => c.classList.remove('qt-drop'));
+      });
+      const cb = el('input', 'qt-cb');
+      cb.type = 'checkbox'; cb.checked = !!t.done;
+      cb.addEventListener('click', ev => this.toggleDone(t, ev));
+      row.appendChild(cb);
+      const main = el('div', 'qt-task-main');
+      main.appendChild(el('div', 'qt-task-title', t.title));
+      const meta = el('div', 'qt-task-meta');
+      meta.appendChild(el('span', 'qt-badge', tr('未安排', 'Unscheduled')));
+      if (t.note) meta.appendChild(el('span', 'qt-task-note', t.note));
+      main.appendChild(meta);
+      row.appendChild(main);
+      const edit = el('button', 'qt-edit', '✎');
+      edit.type = 'button'; edit.title = tr('编辑', 'Edit');
+      edit.addEventListener('click', () => this.openTaskModal(t));
+      row.appendChild(edit);
+      inboxBody.appendChild(row);
+    });
+    inbox.appendChild(inboxBody);
+    wrap.appendChild(inbox);
+
     const axisTop = el('div', 'qt-axis-top');
     axisTop.appendChild(el('span', null, '← 紧急　'));
     axisTop.appendChild(el('span', null, '　不紧急 →'));
@@ -2461,7 +2510,9 @@ class QuadrantTodoView extends ItemView {
         card.classList.remove('qt-drop');
         const taskId = (ev.dataTransfer && ev.dataTransfer.getData('text/plain')) || this._dragTaskId;
         const task = this.plugin.data.tasks.find(t => t.id === taskId);
-        if (!task || task.quadrant === id) return;
+        if (!task) return;
+        if (!task.start || !task.end) { task.start = date; task.end = date; }
+        if (task.quadrant === id) return;
         task.quadrant = id;
         this.plugin.persist();
       });
