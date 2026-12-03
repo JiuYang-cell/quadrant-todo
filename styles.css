@@ -648,6 +648,3 @@
   font-style: italic;
   color: var(--text-muted);
 }
-/* 每日笔记 banner：作为背景图，不占用正文布局 */
-.quadrant-daily .markdown-preview-sizer { padding-top: 0 !important; }
-.quadrant-daily .pixel-banner-image { opacity: 0.5; }.quadrant-daily .metadata-property[data-property-key="cssclasses"] { display: none; }

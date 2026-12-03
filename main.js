@@ -109,16 +109,6 @@ function encouragementFor(date) {
   for (let i = 0; i < date.length; i++) h = (h * 31 + date.charCodeAt(i)) >>> 0;
   return list[h % list.length];
 }
-const BANNER_IDS = [
-  1015, 1016, 1018, 1019, 1036, 1039, 1043, 1044, 1050, 1059,
-  1069, 1074, 1080, 110, 112, 116, 119, 122, 133, 137,
-  142, 145, 147, 150, 152, 154, 158, 160, 164, 167,
-];
-function dailyBannerUrl(date) {
-  let h = 0;
-  for (let i = 0; i < date.length; i++) h = (h * 31 + date.charCodeAt(i)) >>> 0;
-  return 'https://picsum.photos/id/' + BANNER_IDS[h % BANNER_IDS.length] + '/1600/500';
-}
 function monthStart(y, m) { return y + '-' + pad(m) + '-01'; }
 function monthEnd(y, m) { return fmtDate(new Date(y, m, 0)); }
 function monthLabel(y, m) {
@@ -968,70 +958,6 @@ module.exports = class QuadrantTodoPlugin extends Plugin {
     }
   }
 
-  /* ---------------- 每日 banner ---------------- */
-
-  async dailyBannerPath(date) {
-    const folder = 'pixel-banner-images/quadrant-todo';
-    const path = folder + '/' + date + '.jpg';
-    if (this.app.vault.getAbstractFileByPath(path)) return path;
-    if (!this._bannerTried) this._bannerTried = {};
-    if (this._bannerTried[date] && Date.now() - this._bannerTried[date] < 10 * 60 * 1000) return '';
-    await this.ensureFolder('pixel-banner-images');
-    await this.ensureFolder(folder);
-    const urls = [
-      dailyBannerUrl(date),
-      'https://picsum.photos/seed/' + encodeURIComponent('quadrant-' + date) + '/1600/500',
-    ];
-    for (const url of urls) {
-      try {
-        const res = await Promise.race([
-          requestUrl({ url, throw: false }),
-          new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 9000)),
-        ]);
-        if (!res || res.status >= 400 || !res.arrayBuffer) continue;
-        try {
-          await this.app.vault.createBinary(path, res.arrayBuffer);
-        } catch (e) {
-          if (!this.app.vault.getAbstractFileByPath(path)) continue;
-        }
-        delete this._bannerTried[date];
-        return path;
-      } catch (e) { /* 尝试下一个地址 */ }
-    }
-    this._bannerTried[date] = Date.now();
-    return '';
-  }
-
-  async ensureBannerField(file, bannerPath) {
-    if (!file) return;
-    let text = '';
-    try { text = await this.app.vault.read(file); } catch (e) { return; }
-    const end = text.indexOf('\n---', 3);
-    const head = end > 0 ? text.slice(0, end) : '';
-    const hasBanner = /^\s*banner\s*:/m.test(head);
-    const hasClass = /quadrant-daily/.test(head);
-    if (!bannerPath && !hasBanner) return;
-    if ((!bannerPath || hasBanner) && hasClass) return;
-    try {
-      await this.app.fileManager.processFrontMatter(file, (fm) => {
-        if (bannerPath && !fm.banner) {
-          fm.banner = bannerPath;
-          if (fm['banner-height'] == null) fm['banner-height'] = 300;
-          if (fm['content-start'] == null) fm['content-start'] = 0;
-        }
-        const cc = fm.cssclasses;
-        if (Array.isArray(cc)) {
-          if (!cc.includes('quadrant-daily')) cc.push('quadrant-daily');
-        } else if (typeof cc === 'string' && cc.trim()) {
-          if (cc.split(/\s+/).indexOf('quadrant-daily') < 0) fm.cssclasses = cc + ' quadrant-daily';
-        } else {
-          fm.cssclasses = 'quadrant-daily';
-        }
-      });
-    } catch (e) { /* noop */ }
-  }
-
-
   /* ---------------- 每日鼓励语：联网获取 + 当天缓存 ---------------- */
 
   quoteFor(date) {
@@ -1124,19 +1050,16 @@ module.exports = class QuadrantTodoPlugin extends Plugin {
   // 新建或更新某一天的笔记；已有笔记只替换托管区块
   async syncDailyNote(date) {
     const path = this.dailyNotePath(date);
-    const banner = await this.dailyBannerPath(date).catch(() => '');
     const block = await this.dailyBlock(date);
     const START = '<!-- qt-daily:start -->', END = '<!-- qt-daily:end -->';
     try {
       await this.ensureFolder(cleanVaultFolder(this.data.settings.dailyFolder));
       let file = this.app.vault.getAbstractFileByPath(path);
       if (!file) {
-        const head = '---\ndate: ' + date + '\ntags: [quadrant-todo]\n' +
-          (banner ? 'banner: "' + banner + '"\nbanner-height: 300\ncontent-start: 0\ncssclasses: quadrant-daily\n' : '') + '---\n\n';
+        const head = '---\ndate: ' + date + '\ntags: [quadrant-todo]\n---\n\n';
         file = await this.app.vault.create(path, head + block + '\n');
         return file;
       }
-      await this.ensureBannerField(file, banner);
       const old = await this.app.vault.read(file);
       if (old.indexOf(START) >= 0 && old.indexOf(END) >= 0) {
         const next = old.replace(/<!-- qt-daily:start -->[\s\S]*?<!-- qt-daily:end -->/, block);
