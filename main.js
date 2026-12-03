@@ -14,8 +14,7 @@
  */
 
 const {
-  Plugin, ItemView, Modal, Notice, PluginSettingTab, Setting, requestUrl,
-  AbstractInputSuggest, TFolder,
+  Plugin, ItemView, Modal, Notice, PluginSettingTab, Setting, requestUrl, TFolder,
 } = require('obsidian');
 
 const VIEW_TYPE = 'quadrant-todo-view';
@@ -2421,42 +2420,43 @@ class QuadrantTodoView extends ItemView {
 
 /* ---------------- 设置界面 ---------------- */
 
-// 路径输入提示：借用 Obsidian 的 AbstractInputSuggest，列出库内文件夹/文件
-const QtSuggestBase = AbstractInputSuggest || class {
-  constructor(app, inputEl) { this.app = app; this.inputEl = inputEl; }
-  setValue(v) { if (this.inputEl) this.inputEl.value = v; }
-  close() {}
-};
-
-class QtPathSuggest extends QtSuggestBase {
-  constructor(app, inputEl, opts) {
-    super(app, inputEl);
-    this.mode = (opts && opts.mode) || 'folder';
-    this.root = (opts && opts.root) || (() => '');
+// 路径输入提示：用原生 datalist，点击选项一定能写回输入框
+function attachPathDatalist(app, inputEl, opts) {
+  if (!inputEl) return;
+  const mode = (opts && opts.mode) || 'folder';
+  const rootGetter = (opts && opts.root) || (() => '');
+  const doc = inputEl.ownerDocument || document;
+  const id = 'qt-path-' + Math.random().toString(36).slice(2, 9);
+  let list = doc.getElementById(id);
+  if (!list) {
+    list = doc.createElement('datalist');
+    list.id = id;
+    (doc.body || doc.documentElement).appendChild(list);
   }
-  getSuggestions(query) {
-    const q = String(query || '').toLowerCase();
-    const root = this.mode === 'relative' ? cleanVaultFolder(this.root()) : '';
-    let paths = this.app.vault.getAllLoadedFiles()
-      .filter(f => f instanceof TFolder || (this.mode === 'relative' && f.extension === 'json'))
+  inputEl.setAttribute('list', id);
+  const fill = () => {
+    const root = mode === 'relative' ? cleanVaultFolder(rootGetter()) : '';
+    let paths = app.vault.getAllLoadedFiles()
+      .filter(f => f instanceof TFolder || (mode === 'relative' && f.extension === 'json'))
       .map(f => f.path);
-    if (this.mode === 'relative') {
-      if (!root) return [];
+    if (mode === 'relative') {
+      if (!root) { list.innerHTML = ''; return; }
       paths = paths
         .filter(p => p === root || p.startsWith(root + '/'))
         .map(p => (p === root ? '' : p.slice(root.length + 1)))
         .filter(Boolean);
     }
-    return paths.filter(p => p.toLowerCase().includes(q)).slice(0, 25);
-  }
-  renderSuggestion(path, elem) { elem.setText(path); }
-  selectSuggestion(path) {
-    if (this.inputEl) {
-      this.inputEl.value = path;
-      this.inputEl.dispatchEvent(new Event('input', { bubbles: true }));
-    }
-    this.close();
-  }
+    list.innerHTML = '';
+    paths.slice(0, 300).forEach(p => {
+      const option = doc.createElement('option');
+      option.value = p;
+      list.appendChild(option);
+    });
+  };
+  fill();
+  inputEl.addEventListener('focus', fill);
+  inputEl.addEventListener('input', fill);
+  return list;
 }
 
 class QTSettingTab extends PluginSettingTab {
@@ -2579,9 +2579,9 @@ class QTSettingTab extends PluginSettingTab {
           .onChange(v => {
             s.dataRoot = cleanVaultFolder(v);
             syncDataFile();
-            saveSoon();
+            this.plugin.saveData(this.data).catch(() => {});
           });
-        new QtPathSuggest(this.app, tx.inputEl, { mode: 'folder' });
+        attachPathDatalist(this.app, tx.inputEl, { mode: 'folder' });
       });
 
     new Setting(c)
@@ -2593,9 +2593,9 @@ class QTSettingTab extends PluginSettingTab {
           .onChange(v => {
             s.dataSubPath = cleanVaultFolder(v);
             syncDataFile();
-            saveSoon();
+            this.plugin.saveData(this.data).catch(() => {});
           });
-        new QtPathSuggest(this.app, tx.inputEl, { mode: 'relative', root: () => s.dataRoot });
+        attachPathDatalist(this.app, tx.inputEl, { mode: 'relative', root: () => s.dataRoot });
       });
 
     c.appendChild(el('p', 'qt-set-desc', '当前数据文件：' + this.plugin.dataPath()));
