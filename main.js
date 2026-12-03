@@ -1173,7 +1173,7 @@ module.exports = class QuadrantTodoPlugin extends Plugin {
     if (!file || !/\.md$/i.test(file.path || '')) return;
     if (this.data.settings.autoSyncFromNotes === false) return;
     if (!this.dailyDateFromPath(file.path)) return;
-    if (this._dailyWriteGuard && Date.now() - (this._dailyWriteGuard[file.path] || 0) < 2500) return;
+    if (this._dailyWriteGuard && Date.now() - (this._dailyWriteGuard[file.path] || 0) < 5000) return;
     clearTimeout(this._noteSyncTimers[file.path]);
     this._noteSyncTimers[file.path] = setTimeout(() => {
       this.syncFromDailyNote(file.path).catch(() => {});
@@ -1183,7 +1183,7 @@ module.exports = class QuadrantTodoPlugin extends Plugin {
   async syncFromDailyNote(path) {
     const date = this.dailyDateFromPath(path);
     if (!date) return false;
-    if (this._dailyWriteGuard && Date.now() - (this._dailyWriteGuard[path] || 0) < 2500) return false;
+    if (this._dailyWriteGuard && Date.now() - (this._dailyWriteGuard[path] || 0) < 5000) return false;
     let text = '';
     try { text = await this.app.vault.adapter.read(path); } catch (e) { return false; }
     const b = /<!-- qt-daily:start -->([\s\S]*?)<!-- qt-daily:end -->/.exec(text);
@@ -1223,7 +1223,12 @@ module.exports = class QuadrantTodoPlugin extends Plugin {
         changed = true;
       }
     }
-    if (changed) await this.persist();
+    if (changed) {
+      const ae = document.activeElement;
+      const editing = ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA') && ae.closest && ae.closest('.qt-root');
+      // 用户正在输入时不要重绘视图，否则输入框会失焦
+      if (editing) await this.saveQuiet(); else await this.persist();
+    }
     return changed;
   }
 
@@ -1259,15 +1264,18 @@ module.exports = class QuadrantTodoPlugin extends Plugin {
       let file = this.app.vault.getAbstractFileByPath(path);
       if (!file) {
         const head = '---\ndate: ' + date + '\ntags: [quadrant-todo]\ncssclasses: quadrant-daily\n---\n\n';
+        this._dailyWriteGuard[path] = Date.now();
         file = await this.app.vault.create(path, head + block + '\n');
         return file;
       }
+      this._dailyWriteGuard[path] = Date.now();
       await this.ensureDailyClass(file);
       const old = await this.app.vault.read(file);
       if (old.indexOf(START) >= 0 && old.indexOf(END) >= 0) {
         const next = old.replace(/<!-- qt-daily:start -->[\s\S]*?<!-- qt-daily:end -->/, block);
-        if (next !== old) await this.app.vault.modify(file, next);
+        if (next !== old) { this._dailyWriteGuard[path] = Date.now(); await this.app.vault.modify(file, next); }
       } else {
+        this._dailyWriteGuard[path] = Date.now();
         await this.app.vault.modify(file, old.replace(/\s*$/, '') + '\n\n' + block + '\n');
       }
       return file;
@@ -2481,6 +2489,7 @@ class QuadrantTodoView extends ItemView {
       main.appendChild(el('div', 'qt-task-title', t.title));
       const meta = el('div', 'qt-task-meta');
       meta.appendChild(el('span', 'qt-badge', tr('未安排', 'Unscheduled')));
+      if (t.done && t.doneAt) meta.appendChild(el('span', 'qt-done-time', tr('完成 ', 'Done ') + formatClock(t.doneAt)));
       if (t.note) meta.appendChild(el('span', 'qt-task-note', t.note));
       main.appendChild(meta);
       row.appendChild(main);
@@ -2565,6 +2574,7 @@ class QuadrantTodoView extends ItemView {
         main.appendChild(el('div', 'qt-task-title', t.title));
         const meta = el('div', 'qt-task-meta');
         meta.appendChild(el('span', 'qt-badge', t.start === t.end ? '单日' : t.start + ' → ' + t.end));
+        if (t.done && t.doneAt) meta.appendChild(el('span', 'qt-done-time', tr('完成 ', 'Done ') + formatClock(t.doneAt)));
         if (t.note) meta.appendChild(el('span', 'qt-task-note', t.note));
         main.appendChild(meta);
         row.appendChild(main);
