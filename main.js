@@ -1571,7 +1571,8 @@ class QuadrantTodoView extends ItemView {
         ? (ev.target.classList.contains('h-l') ? 'l' : 'r')
         : 'move';
 
-      ev.preventDefault(); ev.stopPropagation();
+      // 不能在这里 preventDefault/stopPropagation：会吞掉后续 click，
+      // 导致单击横条无法打开编辑弹窗。真正的拖动在 onMove 里再阻止默认行为。
       const rects = Array.prototype.slice.call(block.querySelectorAll('.qt-day'))
         .map(c => c.getBoundingClientRect());
       const pitch = rects.length > 1
@@ -1585,10 +1586,16 @@ class QuadrantTodoView extends ItemView {
       let d = 0, moved = false;
 
       bar.classList.add('is-dragging');
-      bar.style.pointerEvents = 'none';   // 让指针能命中下方的日期格
+      // 不要在这里就关闭 pointer-events：否则单击时 mouseup/click 会落到下层日期格，
+      // 事项的 click 处理器收不到事件，表现为“已有事项无法再次编辑”。
+      // 等真正开始拖动后再关闭，让指针能命中下方日期格。
 
       const onMove = e => {
-        if (Math.abs(e.clientX - x0) > 3) moved = true;
+        if (!moved && Math.abs(e.clientX - x0) > 3) {
+          moved = true;
+          bar.style.pointerEvents = 'none';   // 拖动中让指针命中下方日期格
+          if (e.cancelable) e.preventDefault();
+        }
         const hit = this.dropTarget(e.clientX, e.clientY);
         if (mode === 'move' && grabDate && hit && hit.kind === 'day') {
           d = diffDays(grabDate, hit.date);
