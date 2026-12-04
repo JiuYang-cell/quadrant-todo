@@ -888,3 +888,45 @@
 }
 .qt-root .qt-plus-sm { width: 22px; height: 22px; padding: 0; font-size: 15px; line-height: 1; }.qt-root .qt-inbox-head .qt-plus { opacity: .9; }
 .qt-root .qt-inbox-head .qt-plus:hover { opacity: 1; }
+/* 自定义日期控件：避免浏览器原生 date 控件跟随系统中文 */
+.qt-datefield { position: relative; display: flex; align-items: center; gap: 6px; width: 100%; }
+.qt-datefield-input { flex: 1; min-width: 0; }
+.qt-datefield-btn {
+  flex: 0 0 auto; width: 34px; height: 34px; padding: 0;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-s); background: var(--background-secondary);
+  cursor: pointer; font-size: 15px; line-height: 1;
+}
+.qt-datefield-btn:hover { background: var(--background-modifier-hover); }
+.qt-datefield-input.is-invalid { border-color: var(--text-error); }
+.qt-quickadd-date { max-width: 128px; }
+.qt-datepop {
+  position: fixed; z-index: 10000; width: 264px; padding: 10px;
+  background: var(--background-primary);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 10px;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, .22);
+  font-size: 12px;
+}
+.qt-datepop-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+.qt-datepop-title { font-size: 13px; }
+.qt-datepop-nav {
+  width: 26px; height: 26px; padding: 0; border: none; border-radius: 6px;
+  background: transparent; cursor: pointer; font-size: 17px; color: var(--text-muted);
+}
+.qt-datepop-nav:hover { background: var(--background-modifier-hover); color: var(--text-normal); }
+.qt-datepop-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; }
+.qt-datepop-wd { text-align: center; color: var(--text-faint); font-size: 10px; padding: 4px 0; }
+.qt-datepop-blank { height: 28px; }
+.qt-datepop-day {
+  height: 28px; padding: 0; border: none; border-radius: 6px;
+  background: transparent; color: var(--text-normal); cursor: pointer; font-size: 12px;
+}
+.qt-datepop-day:hover { background: var(--background-modifier-hover); }
+.qt-datepop-day.is-today { color: var(--interactive-accent); font-weight: 600; }
+.qt-datepop-day.is-selected { background: var(--interactive-accent); color: var(--text-on-accent); }
+.qt-datepop-foot { display: flex; justify-content: space-between; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--background-modifier-border); }
+.qt-datepop-link { border: none; background: transparent; color: var(--interactive-accent); cursor: pointer; font-size: 12px; padding: 2px 4px; }
+.qt-datepop-link:hover { text-decoration: underline; }.qt-datefield.qt-quickadd-datewrap { width: auto; flex: 0 0 auto; }
+.qt-quickadd-datewrap .qt-datefield-input { width: 96px; }
+.qt-quickadd-datewrap .qt-datefield-btn { width: 28px; height: 28px; font-size: 13px; }

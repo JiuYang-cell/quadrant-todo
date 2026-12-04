@@ -1462,10 +1462,12 @@ class QTTaskModal extends Modal {
 
     // 起止日期（留空 = 未安排，会停在下方的收件箱里）
     const row = el('div', 'qt-row');
-    const sIn = el('input', 'qt-input'); sIn.type = 'date'; sIn.value = this.draft.start || '';
-    const eIn = el('input', 'qt-input'); eIn.type = 'date'; eIn.value = this.draft.end || '';
-    const sWrap = el('div', 'qt-col'); sWrap.appendChild(el('small', 'qt-sub', tr('开始', 'Start'))); sWrap.appendChild(sIn);
-    const eWrap = el('div', 'qt-col'); eWrap.appendChild(el('small', 'qt-sub', tr('结束（同开始=单日）', 'End (same as start = single day)'))); eWrap.appendChild(eIn);
+    const sField = qtDateField(this.draft.start || '', this.plugin.data.settings.weekStart);
+    const eField = qtDateField(this.draft.end || '', this.plugin.data.settings.weekStart);
+    const sIn = sField.input;
+    const eIn = eField.input;
+    const sWrap = el('div', 'qt-col'); sWrap.appendChild(el('small', 'qt-sub', tr('开始', 'Start'))); sWrap.appendChild(sField.wrap);
+    const eWrap = el('div', 'qt-col'); eWrap.appendChild(el('small', 'qt-sub', tr('结束（同开始=单日）', 'End (same as start = single day)'))); eWrap.appendChild(eField.wrap);
     row.appendChild(sWrap); row.appendChild(eWrap);
     const dateField = field(tr('起止日期（留空＝未安排；结束晚于开始即在月历上显示横条）', 'Dates (blank = unscheduled; end after start shows a bar)'), row);
 
@@ -1490,8 +1492,10 @@ class QTTaskModal extends Modal {
       }
       const n = diffDays(sIn.value, eIn.value || sIn.value);
       hint.textContent = n > 0
-        ? '跨 ' + (n + 1) + ' 天 · 将在月历中以横条显示'
-        : (n === 0 ? '单日事项 · 显示在该日期格内' : '结束早于开始，保存时会自动交换');
+        ? tr('跨 ' + (n + 1) + ' 天 · 将在月历中以横条显示', 'Spans ' + (n + 1) + ' days · shown as a bar on the calendar')
+        : (n === 0
+          ? tr('单日事项 · 显示在该日期格内', 'Single day · shown in that date cell')
+          : tr('结束早于开始，保存时会自动交换', 'End is before start; they will be swapped on save'));
     };
     sIn.addEventListener('change', refreshHint);
     eIn.addEventListener('change', refreshHint);
@@ -1563,6 +1567,9 @@ class QTTaskModal extends Modal {
         if (end < start) { const tmp = start; start = end; end = tmp; }
       }
     }
+    const isoOk = v => /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(new Date(v + 'T00:00:00').getTime());
+    if (!isoOk(start)) start = '';
+    if (!isoOk(end)) end = start;
     const _q = Number(this.draft.quadrant);
     const quadrant = (_q >= 1 && _q <= 4) ? _q : 0;
     if (quadrant === 0) { start = ''; end = ''; }
@@ -2172,8 +2179,10 @@ class QuadrantTodoView extends ItemView {
     });
     quad.value = String(this._quickQuadrant || s.defaultQuadrant);
 
-    const date = el('input', 'qt-input qt-quickadd-date');
-    date.type = 'date';
+    const qDateField = qtDateField('', s.weekStart);
+    const date = qDateField.input;
+    date.classList.add('qt-quickadd-date');
+    qDateField.wrap.classList.add('qt-quickadd-datewrap');
     date.title = en
       ? 'Optional: schedule right away (leave empty = inbox)'
       : '可选：直接排到某天（留空＝未安排）';
@@ -2189,7 +2198,8 @@ class QuadrantTodoView extends ItemView {
       const title = String(input.value || '').trim();
       if (!title) { input.focus(); return; }
       const q = Number(quad.value) || s.defaultQuadrant;
-      const d = String(date.value || '').trim();
+      const d0 = String(date.value || '').trim();
+      const d = /^\d{4}-\d{2}-\d{2}$/.test(d0) ? d0 : '';
       this.plugin.data.tasks.push({
         id: uid(), createdAt: Date.now(), title, quadrant: q,
         start: d, end: d, note: '', done: false,
@@ -2215,7 +2225,7 @@ class QuadrantTodoView extends ItemView {
 
     row.appendChild(input);
     row.appendChild(quad);
-    row.appendChild(date);
+    row.appendChild(qDateField.wrap);
     row.appendChild(submit);
     row.appendChild(more);
     return row;
@@ -3027,6 +3037,115 @@ class QTSettingTab extends PluginSettingTab {
 
     localize(c);
   }
+}
+
+function qtDateField(initial, firstDay) {
+  const wrap = el('div', 'qt-datefield');
+  const input = el('input', 'qt-input qt-datefield-input');
+  input.type = 'text';
+  input.placeholder = 'YYYY-MM-DD';
+  input.value = initial || '';
+  input.setAttribute('autocomplete', 'off');
+  const btn = el('button', 'qt-datefield-btn', '📅');
+  btn.type = 'button';
+  btn.title = tr('选择日期', 'Pick a date');
+  wrap.appendChild(input);
+  wrap.appendChild(btn);
+
+  const pad = n => String(n).padStart(2, '0');
+  const toIso = d => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
+  const parse = s => {
+    const m = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(String(s || '').trim());
+    if (!m) return null;
+    const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+    if (d.getFullYear() !== Number(m[1]) || d.getMonth() !== Number(m[2]) - 1 || d.getDate() !== Number(m[3])) return null;
+    return d;
+  };
+  let pop = null, cursor = new Date(), selected = null;
+  const outside = ev => {
+    if (!pop) return;
+    if (pop.contains(ev.target) || ev.target === input || btn.contains(ev.target)) return;
+    close();
+  };
+  const close = () => {
+    if (pop) { pop.remove(); pop = null; }
+    document.removeEventListener('mousedown', outside, true);
+  };
+  const locale = UI_LANG === 'en' ? 'en-US' : 'zh-CN';
+  const render = () => {
+    if (!pop) return;
+    pop.innerHTML = '';
+    const head = el('div', 'qt-datepop-head');
+    const prev = el('button', 'qt-datepop-nav', '‹'); prev.type = 'button';
+    const next = el('button', 'qt-datepop-nav', '›'); next.type = 'button';
+    const label = el('strong', 'qt-datepop-title', new Intl.DateTimeFormat(locale, { year: 'numeric', month: 'long' }).format(cursor));
+    prev.addEventListener('click', () => { cursor = new Date(cursor.getFullYear(), cursor.getMonth() - 1, 1); render(); });
+    next.addEventListener('click', () => { cursor = new Date(cursor.getFullYear(), cursor.getMonth() + 1, 1); render(); });
+    head.appendChild(prev); head.appendChild(label); head.appendChild(next);
+    pop.appendChild(head);
+
+    const grid = el('div', 'qt-datepop-grid');
+    const base = Number.isFinite(Number(firstDay)) ? Number(firstDay) : 1;
+    const wd = [];
+    for (let i = 0; i < 7; i++) {
+      const d = new Date(2024, 0, 7 + ((base + i) % 7)); // 2024-01-07 is Sunday
+      wd.push(new Intl.DateTimeFormat(locale, { weekday: 'short' }).format(d));
+    }
+    wd.forEach(x => grid.appendChild(el('span', 'qt-datepop-wd', x)));
+
+    const first = new Date(cursor.getFullYear(), cursor.getMonth(), 1);
+    const offset = (first.getDay() - base + 7) % 7;
+    for (let i = 0; i < offset; i++) grid.appendChild(el('span', 'qt-datepop-blank'));
+    const days = new Date(cursor.getFullYear(), cursor.getMonth() + 1, 0).getDate();
+    const todayIso = today();
+    for (let d = 1; d <= days; d++) {
+      const iso = toIso(new Date(cursor.getFullYear(), cursor.getMonth(), d));
+      const b = el('button', 'qt-datepop-day', String(d)); b.type = 'button';
+      if (iso === todayIso) b.classList.add('is-today');
+      if (iso === selected) b.classList.add('is-selected');
+      b.addEventListener('click', () => {
+        input.value = iso;
+        input.classList.remove('is-invalid');
+        input.dispatchEvent(new Event('change', { bubbles: true }));
+        close();
+      });
+      grid.appendChild(b);
+    }
+    pop.appendChild(grid);
+
+    const foot = el('div', 'qt-datepop-foot');
+    const tBtn = el('button', 'qt-datepop-link', tr('今天', 'Today')); tBtn.type = 'button';
+    const cBtn = el('button', 'qt-datepop-link', tr('清除', 'Clear')); cBtn.type = 'button';
+    tBtn.addEventListener('click', () => { input.value = todayIso; input.classList.remove('is-invalid'); input.dispatchEvent(new Event('change', { bubbles: true })); close(); });
+    cBtn.addEventListener('click', () => { input.value = ''; input.classList.remove('is-invalid'); input.dispatchEvent(new Event('change', { bubbles: true })); close(); });
+    foot.appendChild(tBtn); foot.appendChild(cBtn);
+    pop.appendChild(foot);
+  };
+  const open = () => {
+    if (pop) { close(); return; }
+    selected = input.value.trim();
+    cursor = parse(selected) || new Date();
+    pop = el('div', 'qt-datepop');
+    document.body.appendChild(pop);
+    const r = input.getBoundingClientRect();
+    pop.style.left = Math.max(8, Math.min(r.left, window.innerWidth - 276)) + 'px';
+    pop.style.top = Math.max(8, Math.min(r.bottom + 6, window.innerHeight - 330)) + 'px';
+    render();
+    document.addEventListener('mousedown', outside, true);
+  };
+  btn.addEventListener('click', open);
+  input.addEventListener('change', () => {
+    const v = input.value.trim();
+    if (!v) { input.classList.remove('is-invalid'); return; }
+    const d = parse(v);
+    if (d) { input.value = toIso(d); input.classList.remove('is-invalid'); }
+    else input.classList.add('is-invalid');
+  });
+  input.addEventListener('blur', () => setTimeout(() => {
+    const v = input.value.trim();
+    if (v && !parse(v)) { input.classList.add('is-invalid'); input.value = ''; }
+  }, 160));
+  return { wrap, input };
 }
 
 /* nosourcemap */
