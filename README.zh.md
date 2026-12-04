@@ -97,7 +97,6 @@
 
 ```bash
 node --check main.js
-node _test.js
 ```
 
 发版流程见 `.github/workflows/release.yml`：打一个与 `manifest.json` 里 `version` 一致的 tag，工作流先生成构建来源证明，再创建 Release 附上 `main.js` / `manifest.json` / `styles.css`。
