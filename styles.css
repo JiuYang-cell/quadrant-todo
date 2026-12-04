@@ -886,4 +886,5 @@
   border-style: dashed;
   justify-content: center;
 }
-.qt-root .qt-plus-sm { width: 22px; height: 22px; padding: 0; font-size: 15px; line-height: 1; }
+.qt-root .qt-plus-sm { width: 22px; height: 22px; padding: 0; font-size: 15px; line-height: 1; }.qt-root .qt-inbox-head .qt-plus { opacity: .9; }
+.qt-root .qt-inbox-head .qt-plus:hover { opacity: 1; }
