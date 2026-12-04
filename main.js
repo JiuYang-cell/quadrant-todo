@@ -1464,8 +1464,8 @@ class QTTaskModal extends Modal {
 
     // 起止日期（留空 = 未安排，会停在下方的收件箱里）
     const row = el('div', 'qt-row');
-    const sField = qtDateField(this.draft.start || '', this.plugin.data.settings.weekStart);
-    const eField = qtDateField(this.draft.end || '', this.plugin.data.settings.weekStart);
+    const sField = qtDateField(this.draft.start || '', this.plugin.data.settings.weekStart, this.dayLock ? { fixed: this.dayLock } : {});
+    const eField = qtDateField(this.draft.end || '', this.plugin.data.settings.weekStart, this.dayLock ? { min: this.dayLock } : {});
     const sIn = sField.input;
     const eIn = eField.input;
     const sWrap = el('div', 'qt-col'); sWrap.appendChild(el('small', 'qt-sub', tr('开始', 'Start'))); sWrap.appendChild(sField.wrap);
@@ -1474,8 +1474,8 @@ class QTTaskModal extends Modal {
     const dateField = field(tr('起止日期（留空＝未安排；结束晚于开始即在月历上显示横条）', 'Dates (blank = unscheduled; end after start shows a bar)'), row);
     if (this.dayLock) {
       c.appendChild(el('div', 'qt-daylock', tr(
-        '当日视图新建：日期只能是 ' + this.dayLock + '，或包含 ' + this.dayLock + ' 的跨天区间',
-        'Day view: dates must be ' + this.dayLock + ' or a range that includes ' + this.dayLock
+        '当日视图新建：开始日期固定为 ' + this.dayLock + '，结束日期可选当天或之后',
+        'Day view: start is fixed to ' + this.dayLock + '; end can be that day or later'
       )));
     }
 
@@ -1529,8 +1529,12 @@ class QTTaskModal extends Modal {
     if (this.existing) {
       const del = el('button', 'qt-btn qt-btn-danger', tr('删除', 'Delete'));
       del.type = 'button';
-      del.addEventListener('click', () => {
-        if (!confirm(tr('确定删除事项「', 'Delete task "') + this.existing.title + tr('」？', '"?'))) return;
+      del.addEventListener('click', async () => {
+        const ok = await qtConfirm(
+          tr('确定删除事项「' + this.existing.title + '」？', 'Delete task "' + this.existing.title + '"?'),
+          { danger: true, title: tr('删除事项', 'Delete task'), confirmText: tr('删除', 'Delete') }
+        );
+        if (!ok) return;
         const arr = this.plugin.data.tasks;
         const i = arr.findIndex(t => t.id === this.existing.id);
         if (i >= 0) arr.splice(i, 1);
@@ -1554,6 +1558,7 @@ class QTTaskModal extends Modal {
     title.addEventListener('keydown', e => {
       if (e.key === 'Enter') this.commit(title, sIn, eIn, note, onlyToday);
     });
+    setTimeout(() => { try { title.focus(); } catch (e) {} }, 60);
   }
 
   commit(title, sIn, eIn, note, onlyToday) {
@@ -1581,9 +1586,9 @@ class QTTaskModal extends Modal {
     const _q = Number(this.draft.quadrant);
     const quadrant = (_q >= 1 && _q <= 4) ? _q : 0;
     if (quadrant === 0) { start = ''; end = ''; }
-    if (quadrant !== 0 && this.dayLock && start) {
-      if (start > this.dayLock) start = this.dayLock;
-      if (end && end < this.dayLock) end = this.dayLock;
+    if (quadrant !== 0 && this.dayLock) {
+      start = this.dayLock;
+      if (!end || end < start) end = start;
     }
     const patch = {
       title: t, quadrant,
@@ -1602,7 +1607,7 @@ class QTTaskModal extends Modal {
     this.close();
   }
 
-  onClose() { this.contentEl.innerHTML = ''; }
+  onClose() { this.contentEl.innerHTML = ''; qtCloseDatePops(); }
 }
 
 /* ---------------- 主视图 ---------------- */
@@ -1713,6 +1718,7 @@ class QuadrantTodoView extends ItemView {
   }
 
   openTaskModal(existing, defaults) {
+    qtCloseDatePops();
     new QTTaskModal(this.app, this.plugin, existing, defaults || {}).open();
   }
   toggleDone(task, ev) {
@@ -2191,7 +2197,8 @@ class QuadrantTodoView extends ItemView {
     });
     quad.value = String(this._quickQuadrant || s.defaultQuadrant);
 
-    const qDateField = qtDateField('', s.weekStart);
+    const quickDayLock = this.state.mode === 'day' ? this.state.date : '';
+    const qDateField = qtDateField('', s.weekStart, quickDayLock ? { min: quickDayLock, max: quickDayLock } : {});
     const date = qDateField.input;
     date.classList.add('qt-quickadd-date');
     qDateField.wrap.classList.add('qt-quickadd-datewrap');
@@ -3041,8 +3048,11 @@ class QTSettingTab extends PluginSettingTab {
     new Setting(c)
       .setName('清空所有事项')
       .setDesc('不可撤销。建议先用上方「导出备份」备份。')
-      .addButton(b => b.setButtonText('清空全部').setWarning().onClick(() => {
-        if (!confirm(t('确定清空全部 ') + this.plugin.data.tasks.length + t(' 条事项？此操作不可撤销。'))) return;
+      .addButton(b => b.setButtonText('清空全部').setWarning().onClick(async () => {
+        const ok = await qtConfirm(t('确定清空全部 ') + this.plugin.data.tasks.length + t(' 条事项？此操作不可撤销。'), {
+          danger: true, title: t('清空所有事项'), confirmText: t('清空全部'),
+        });
+        if (!ok) return;
         this.plugin.data.tasks = [];
         this.plugin.persist();
         this.display();
@@ -3053,7 +3063,12 @@ class QTSettingTab extends PluginSettingTab {
   }
 }
 
-function qtDateField(initial, firstDay) {
+function qtCloseDatePops() { document.querySelectorAll('.qt-datepop').forEach(p => p.remove()); }
+
+function qtDateField(initial, firstDay, opts) {
+  const minDate = (opts && opts.min) || '';
+  const maxDate = (opts && opts.max) || '';
+  const fixedDate = (opts && opts.fixed) || '';
   const wrap = el('div', 'qt-datefield');
   const input = el('input', 'qt-input qt-datefield-input');
   input.type = 'text';
@@ -3063,6 +3078,13 @@ function qtDateField(initial, firstDay) {
   const btn = el('button', 'qt-datefield-btn', '📅');
   btn.type = 'button';
   btn.title = tr('选择日期', 'Pick a date');
+  if (fixedDate) {
+    input.value = fixedDate;
+    input.readOnly = true;
+    input.classList.add('is-fixed');
+    btn.disabled = true;
+    btn.classList.add('is-disabled');
+  }
   wrap.appendChild(input);
   wrap.appendChild(btn);
 
@@ -3114,6 +3136,12 @@ function qtDateField(initial, firstDay) {
     const todayIso = today();
     for (let d = 1; d <= days; d++) {
       const iso = toIso(new Date(cursor.getFullYear(), cursor.getMonth(), d));
+      if ((minDate && iso < minDate) || (maxDate && iso > maxDate)) {
+        const bd = el('button', 'qt-datepop-day is-disabled', String(d));
+        bd.type = 'button'; bd.disabled = true;
+        grid.appendChild(bd);
+        continue;
+      }
       const b = el('button', 'qt-datepop-day', String(d)); b.type = 'button';
       if (iso === todayIso) b.classList.add('is-today');
       if (iso === selected) b.classList.add('is-selected');
@@ -3137,6 +3165,7 @@ function qtDateField(initial, firstDay) {
   };
   const open = () => {
     if (pop) { close(); return; }
+    qtCloseDatePops();
     selected = input.value.trim();
     cursor = parse(selected) || new Date();
     pop = el('div', 'qt-datepop');
@@ -3152,14 +3181,44 @@ function qtDateField(initial, firstDay) {
     const v = input.value.trim();
     if (!v) { input.classList.remove('is-invalid'); return; }
     const d = parse(v);
-    if (d) { input.value = toIso(d); input.classList.remove('is-invalid'); }
-    else input.classList.add('is-invalid');
+    if (!d || (minDate && v < minDate) || (maxDate && v > maxDate)) { input.classList.add('is-invalid'); return; }
+    input.value = toIso(d); input.classList.remove('is-invalid');
   });
   input.addEventListener('blur', () => setTimeout(() => {
     const v = input.value.trim();
     if (v && !parse(v)) { input.classList.add('is-invalid'); input.value = ''; }
   }, 160));
   return { wrap, input };
+}
+
+function qtConfirm(message, opts) {
+  opts = opts || {};
+  return new Promise(resolve => {
+    const overlay = el('div', 'qt-confirm-overlay');
+    const box = el('div', 'qt-confirm');
+    box.appendChild(el('div', 'qt-confirm-title', opts.title || tr('请确认', 'Please confirm')));
+    box.appendChild(el('div', 'qt-confirm-msg', message));
+    const actions = el('div', 'qt-confirm-actions');
+    const cancel = el('button', 'qt-btn', opts.cancelText || tr('取消', 'Cancel'));
+    cancel.type = 'button';
+    const ok = el('button', 'qt-btn ' + (opts.danger ? 'qt-btn-danger' : 'qt-btn-primary'), opts.confirmText || tr('确定', 'Confirm'));
+    ok.type = 'button';
+    const close = v => {
+      overlay.remove();
+      document.removeEventListener('keydown', key, true);
+      resolve(v);
+    };
+    const key = ev => { if (ev.key === 'Escape') { ev.preventDefault(); close(false); } };
+    cancel.addEventListener('click', () => close(false));
+    ok.addEventListener('click', () => close(true));
+    overlay.addEventListener('mousedown', ev => { if (ev.target === overlay) close(false); });
+    actions.appendChild(cancel);
+    actions.appendChild(ok);
+    box.appendChild(actions);
+    overlay.appendChild(box);
+    document.body.appendChild(overlay);
+    setTimeout(() => { try { ok.focus(); } catch (e) {} }, 30);
+  });
 }
 
 /* nosourcemap */
