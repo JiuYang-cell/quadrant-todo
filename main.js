@@ -221,7 +221,7 @@ function normTask(t) {
   return {
     id: t.id || uid(),
     title: String(t.title),
-    quadrant: (q >= 1 && q <= 4) ? q : 2,
+    quadrant: (q >= 1 && q <= 4) ? q : 0,
     start, end,
     done: !!t.done,
     doneAt: Number(t.doneAt) || 0,
@@ -1354,7 +1354,9 @@ module.exports = class QuadrantTodoPlugin extends Plugin {
     return this.data.settings.quads.find(q => q.key === key) || this.data.settings.quads[1];
   }
   quadById(id) {
-    return this.data.settings.quads.find(q => q.id === Number(id)) || this.data.settings.quads[1];
+    const n = Number(id);
+    if (n === 0) return { id: 0, key: 'qnone', emoji: '▫️', color: '#95a5a6', name: tr('未归属', 'Unassigned'), axis: '' };
+    return this.data.settings.quads.find(q => q.id === n) || this.data.settings.quads[1];
   }
 
   // 把自定义象限配色写到指定容器，视图与弹窗共用（弹窗不在视图 DOM 内）
@@ -1379,7 +1381,8 @@ class QTTaskModal extends Modal {
       title: '', quadrant: s.defaultQuadrant,
       start: today(), end: today(), note: '', done: false,
     }, existing ? Object.assign({}, existing) : {}, defaults || {});
-    this.draft.quadrant = Number(this.draft.quadrant) || s.defaultQuadrant;
+    const _q = Number(this.draft.quadrant);
+    this.draft.quadrant = (Number.isFinite(_q) && _q >= 0 && _q <= 4) ? _q : s.defaultQuadrant;
     // “仅当天”以打开弹窗时所在的日期为准，而不是系统今天
     this.anchorDate = (this.existing && this.existing.start) || this.draft.start || today();
     this.isNewSingleDay = !this.existing && !!this.draft.start;
@@ -1428,7 +1431,17 @@ class QTTaskModal extends Modal {
       opts.push(b);
       picker.appendChild(b);
     });
-    field(tr('四象限级别（必选）', 'Quadrant (required)'), picker);
+    const noneBtn = el('button', 'qt-pick qt-none');
+    noneBtn.type = 'button';
+    noneBtn.appendChild(el('span', 'qt-pick-txt', tr('暂不归属四象限', 'No quadrant')));
+    noneBtn.addEventListener('click', () => {
+      this.draft.quadrant = 0;
+      opts.forEach(o => o.classList.remove('is-active'));
+      noneBtn.classList.add('is-active');
+    });
+    if (this.draft.quadrant === 0) noneBtn.classList.add('is-active');
+    picker.appendChild(noneBtn);
+    field(tr('四象限级别（可选）', 'Quadrant (optional)'), picker);
 
     // 仅今天：勾选后不用再选起止日期
     const onlyToday = el('input');
@@ -1544,8 +1557,11 @@ class QTTaskModal extends Modal {
         if (end < start) { const tmp = start; start = end; end = tmp; }
       }
     }
+    const _q = Number(this.draft.quadrant);
+    const quadrant = (_q >= 1 && _q <= 4) ? _q : 0;
+    if (quadrant === 0) { start = ''; end = ''; }
     const patch = {
-      title: t, quadrant: Number(this.draft.quadrant) || 2,
+      title: t, quadrant,
       start, end, note: note.value.trim(),
       done: !!this.draft.done,
       doneAt: this.draft.done ? (Number(this.draft.doneAt) || 0) : 0,
@@ -2458,7 +2474,12 @@ class QuadrantTodoView extends ItemView {
     const inboxHead = el('div', 'qt-inbox-head');
     inboxHead.appendChild(el('strong', null, tr('未安排事项', 'Unscheduled')));
     inboxHead.appendChild(el('span', 'qt-inbox-count', unscheduled.length + tr(' 项', '')));
-    inboxHead.appendChild(el('span', 'qt-inbox-hint', tr('拖到右侧四象限即可安排到当天', 'Drag into a quadrant to schedule it')));
+    inboxHead.appendChild(el('span', 'qt-inbox-hint', tr('拖到四象限安排，拖回这里取消安排', 'Drag to a quadrant, or back here to unschedule')));
+    const inboxAdd = el('button', 'qt-plus qt-plus-sm', '+');
+    inboxAdd.type = 'button';
+    inboxAdd.title = tr('新建未安排事项', 'New unscheduled task');
+    inboxAdd.addEventListener('click', () => this.openTaskModal(null, { start: '', end: '', quadrant: 0 }));
+    inboxHead.appendChild(inboxAdd);
     inbox.appendChild(inboxHead);
     const inboxBody = el('div', 'qt-inbox-body');
     if (!unscheduled.length) {
@@ -2500,6 +2521,25 @@ class QuadrantTodoView extends ItemView {
       inboxBody.appendChild(row);
     });
     inbox.appendChild(inboxBody);
+    inbox.addEventListener('dragover', (ev) => {
+      ev.preventDefault();
+      if (ev.dataTransfer) ev.dataTransfer.dropEffect = 'move';
+      inbox.classList.add('qt-drop');
+    });
+    inbox.addEventListener('dragleave', (ev) => {
+      if (!inbox.contains(ev.relatedTarget)) inbox.classList.remove('qt-drop');
+    });
+    inbox.addEventListener('drop', (ev) => {
+      ev.preventDefault();
+      inbox.classList.remove('qt-drop');
+      const taskId = (ev.dataTransfer && ev.dataTransfer.getData('text/plain')) || this._dragTaskId;
+      const task = this.plugin.data.tasks.find(t => t.id === taskId);
+      if (!task) return;
+      task.quadrant = 0;
+      task.start = '';
+      task.end = '';
+      this.plugin.persist();
+    });
     wrap.appendChild(inbox);
     }
 
@@ -2982,3 +3022,5 @@ class QTSettingTab extends PluginSettingTab {
     localize(c);
   }
 }
+
+/* nosourcemap */
