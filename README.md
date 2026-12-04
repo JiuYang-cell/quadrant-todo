@@ -18,6 +18,7 @@ Chinese translation: [README.zh.md](README.zh.md)
 - **Bilingual UI** — follows the Obsidian interface language (Chinese / English) by default, and can be locked to either in Settings.
 - **Liquid Glass styling** — the day view, statistics and daily-note cards use a soft glass theme; the month calendar keeps the standard Obsidian look.
 - **Keyboard shortcut** — `Ctrl+T` on Windows/Linux and `Cmd+T` on macOS opens Quadrant Todo. You can change it in **Settings -> Hotkeys**.
+- **Localized date picker** — date fields use a `YYYY-MM-DD` text input plus a built-in calendar popover in English or Chinese, so they no longer inherit the operating system's native date-control language.
 
 The month calendar and the day detail are always in sync: every write broadcasts a refresh to all open views.
 
