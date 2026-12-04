@@ -1415,6 +1415,7 @@ class QTTaskModal extends Modal {
     // 四象限级别（必选）
     const picker = el('div', 'qt-picker');
     const opts = [];
+    let noQuad = null;
     this.plugin.data.settings.quads.forEach(q => {
       const b = el('button', 'qt-pick qt-' + q.key);
       b.type = 'button';
@@ -1425,6 +1426,7 @@ class QTTaskModal extends Modal {
       b.appendChild(tx);
       b.addEventListener('click', () => {
         this.draft.quadrant = q.id;
+        if (noQuad) noQuad.checked = false;
         opts.forEach(o => o.classList.remove('is-active'));
         b.classList.add('is-active');
       });
@@ -1432,17 +1434,20 @@ class QTTaskModal extends Modal {
       opts.push(b);
       picker.appendChild(b);
     });
-    const noneBtn = el('button', 'qt-pick qt-none');
-    noneBtn.type = 'button';
-    noneBtn.appendChild(el('span', 'qt-pick-txt', tr('暂不归属四象限', 'No quadrant')));
-    noneBtn.addEventListener('click', () => {
+    field(tr('四象限级别（可选）', 'Quadrant (optional)'), picker);
+
+    noQuad = el('input');
+    noQuad.type = 'checkbox';
+    noQuad.checked = this.draft.quadrant === 0;
+    const noQuadRow = el('label', 'qt-checkrow');
+    noQuadRow.appendChild(noQuad);
+    noQuadRow.appendChild(el('span', null, tr('暂不归属四象限（未安排）', 'No quadrant (unscheduled)')));
+    noQuad.addEventListener('change', () => {
+      if (!noQuad.checked) return;
       this.draft.quadrant = 0;
       opts.forEach(o => o.classList.remove('is-active'));
-      noneBtn.classList.add('is-active');
     });
-    if (this.draft.quadrant === 0) noneBtn.classList.add('is-active');
-    picker.appendChild(noneBtn);
-    field(tr('四象限级别（可选）', 'Quadrant (optional)'), picker);
+    c.appendChild(noQuadRow);
 
     // 仅今天：勾选后不用再选起止日期
     const onlyToday = el('input');
