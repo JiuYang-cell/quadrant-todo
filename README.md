@@ -17,7 +17,7 @@ Chinese translation: [README.zh.md](README.zh.md)
 - **Vault-local data with configurable paths** — tasks, reviews and settings live in a JSON file inside your vault. Data root and subpath are separate settings, with folder suggestions; daily notes have their own configurable folder.
 - **Bilingual UI** — follows the Obsidian interface language (Chinese / English) by default, and can be locked to either in Settings.
 - **Liquid Glass styling** — the day view, statistics and daily-note cards use a soft glass theme; the month calendar keeps the standard Obsidian look.
-- **Keyboard shortcut** — `Ctrl+Q` on Windows/Linux and `Cmd+Q` on macOS opens Quadrant Todo. You can change it in **Settings -> Hotkeys**.
+- **Keyboard shortcut** — `Ctrl+T` on Windows/Linux and `Cmd+T` on macOS opens Quadrant Todo. You can change it in **Settings -> Hotkeys**.
 
 The month calendar and the day detail are always in sync: every write broadcasts a refresh to all open views.
 
@@ -43,7 +43,7 @@ Requires Obsidian 1.4.0 or newer. `isDesktopOnly` is false, so it also runs on m
 
 ### Open the view
 
-Click the **calendar-days** icon in the left ribbon, press `Ctrl+Q` / `Cmd+Q`, or run **Open Quadrant Todo** from the Command Palette. The view opens on the month calendar; use the tabs to switch between **Month**, **Day**, **Monthly** and **Yearly**.
+Click the **calendar-days** icon in the left ribbon, press `Ctrl+T` / `Cmd+T`, or run **Open Quadrant Todo** from the Command Palette. The view opens on the month calendar; use the tabs to switch between **Month**, **Day**, **Monthly** and **Yearly**.
 
 ### Create a task
 

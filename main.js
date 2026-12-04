@@ -811,7 +811,7 @@ module.exports = class QuadrantTodoPlugin extends Plugin {
     this.addRibbonIcon('calendar-days', PLUGIN_NAME, () => this.activateView());
     this.addCommand({
       id: 'open-quadrant-todo', name: (UI_LANG === 'en' ? 'Open ' : '打开 ') + PLUGIN_NAME,
-      hotkeys: [{ modifiers: ['Mod'], key: 'Q' }],
+      hotkeys: [{ modifiers: ['Mod'], key: 'T' }],
       callback: () => this.activateView(),
     });
     this.addCommand({
