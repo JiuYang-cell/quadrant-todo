@@ -1386,6 +1386,8 @@ class QTTaskModal extends Modal {
     this.draft.quadrant = (Number.isFinite(_q) && _q >= 0 && _q <= 4) ? _q : s.defaultQuadrant;
     // “仅当天”以打开弹窗时所在的日期为准，而不是系统今天
     this.anchorDate = (this.existing && this.existing.start) || this.draft.start || today();
+    this.dayLock = (!this.existing && defaults && /^\d{4}-\d{2}-\d{2}$/.test(String(defaults.dayLock || '')))
+      ? String(defaults.dayLock) : '';
     this.isNewSingleDay = !this.existing && !!this.draft.start;
   }
 
@@ -1470,6 +1472,12 @@ class QTTaskModal extends Modal {
     const eWrap = el('div', 'qt-col'); eWrap.appendChild(el('small', 'qt-sub', tr('结束（同开始=单日）', 'End (same as start = single day)'))); eWrap.appendChild(eField.wrap);
     row.appendChild(sWrap); row.appendChild(eWrap);
     const dateField = field(tr('起止日期（留空＝未安排；结束晚于开始即在月历上显示横条）', 'Dates (blank = unscheduled; end after start shows a bar)'), row);
+    if (this.dayLock) {
+      c.appendChild(el('div', 'qt-daylock', tr(
+        '当日视图新建：日期只能是 ' + this.dayLock + '，或包含 ' + this.dayLock + ' 的跨天区间',
+        'Day view: dates must be ' + this.dayLock + ' or a range that includes ' + this.dayLock
+      )));
+    }
 
     const hint = el('div', 'qt-hint', '');
     c.appendChild(hint);
@@ -1573,6 +1581,10 @@ class QTTaskModal extends Modal {
     const _q = Number(this.draft.quadrant);
     const quadrant = (_q >= 1 && _q <= 4) ? _q : 0;
     if (quadrant === 0) { start = ''; end = ''; }
+    if (quadrant !== 0 && this.dayLock && start) {
+      if (start > this.dayLock) start = this.dayLock;
+      if (end && end < this.dayLock) end = this.dayLock;
+    }
     const patch = {
       title: t, quadrant,
       start, end, note: note.value.trim(),
@@ -1753,7 +1765,7 @@ class QuadrantTodoView extends ItemView {
     add.type = 'button';
     add.addEventListener('click', () => {
       const d = this.state.mode === 'day' ? this.state.date : today();
-      this.openTaskModal(null, { start: d, end: d });
+      this.openTaskModal(null, { start: d, end: d, dayLock: this.state.mode === 'day' ? d : null });
     });
     row.appendChild(add);
     bar.appendChild(row);
@@ -2198,8 +2210,9 @@ class QuadrantTodoView extends ItemView {
       const title = String(input.value || '').trim();
       if (!title) { input.focus(); return; }
       const q = Number(quad.value) || s.defaultQuadrant;
-      const d0 = String(date.value || '').trim();
-      const d = /^\d{4}-\d{2}-\d{2}$/.test(d0) ? d0 : '';
+      let d0 = String(date.value || '').trim();
+      let d = /^\d{4}-\d{2}-\d{2}$/.test(d0) ? d0 : '';
+      if (this.state.mode === 'day' && d && d !== this.state.date) d = this.state.date;
       this.plugin.data.tasks.push({
         id: uid(), createdAt: Date.now(), title, quadrant: q,
         start: d, end: d, note: '', done: false,
@@ -2221,6 +2234,7 @@ class QuadrantTodoView extends ItemView {
     submit.addEventListener('click', commit);
     more.addEventListener('click', () => this.openTaskModal(null, {
       start: '', end: '', quadrant: Number(quad.value) || s.defaultQuadrant,
+      dayLock: this.state.mode === 'day' ? this.state.date : null,
     }));
 
     row.appendChild(input);
@@ -2494,7 +2508,7 @@ class QuadrantTodoView extends ItemView {
     const inboxAdd = el('button', 'qt-plus qt-plus-sm', '+');
     inboxAdd.type = 'button';
     inboxAdd.title = tr('新建未安排事项', 'New unscheduled task');
-    inboxAdd.addEventListener('click', () => this.openTaskModal(null, { start: '', end: '', quadrant: 0 }));
+    inboxAdd.addEventListener('click', () => this.openTaskModal(null, { start: '', end: '', quadrant: 0, dayLock: this.state.date }));
     inboxHead.appendChild(inboxAdd);
     inbox.appendChild(inboxHead);
     const inboxBody = el('div', 'qt-inbox-body');
@@ -2599,7 +2613,7 @@ class QuadrantTodoView extends ItemView {
       hd.appendChild(el('span', 'qt-quad-count', items.length + ' 项'));
       const plus = el('button', 'qt-plus qt-plus-lg', '+');
       plus.type = 'button'; plus.title = '在 ' + date + ' 新建 Q' + q.id + ' 事项';
-      plus.addEventListener('click', () => this.openTaskModal(null, { start: date, end: date, quadrant: id }));
+      plus.addEventListener('click', () => this.openTaskModal(null, { start: date, end: date, quadrant: id, dayLock: date }));
       hd.appendChild(plus);
       card.appendChild(hd);
 

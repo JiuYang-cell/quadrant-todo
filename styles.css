@@ -929,4 +929,12 @@
 .qt-datepop-link { border: none; background: transparent; color: var(--interactive-accent); cursor: pointer; font-size: 12px; padding: 2px 4px; }
 .qt-datepop-link:hover { text-decoration: underline; }.qt-datefield.qt-quickadd-datewrap { width: auto; flex: 0 0 auto; }
 .qt-quickadd-datewrap .qt-datefield-input { width: 96px; }
-.qt-quickadd-datewrap .qt-datefield-btn { width: 28px; height: 28px; font-size: 13px; }
+.qt-quickadd-datewrap .qt-datefield-btn { width: 28px; height: 28px; font-size: 13px; }.qt-daylock {
+  margin: 6px 0 2px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--interactive-accent) 10%, transparent);
+  color: var(--text-accent);
+  font-size: 11px;
+  line-height: 1.45;
+}
