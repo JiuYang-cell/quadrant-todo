@@ -1481,12 +1481,6 @@ class QTTaskModal extends Modal {
 
     const hint = el('div', 'qt-hint', '');
     c.appendChild(hint);
-    const quickRow = el('div', 'qt-hint-row');
-    const quick = el('button', 'qt-btn qt-btn-sm', tr('留空＝未安排', 'Leave blank = unscheduled'));
-    quick.type = 'button';
-    quick.addEventListener('click', () => { sIn.value = ''; eIn.value = ''; refreshHint(); });
-    quickRow.appendChild(quick);
-    c.appendChild(quickRow);
     const refreshHint = () => {
       if (onlyToday.checked) {
         hint.textContent = this.anchorDate === today()
@@ -1511,7 +1505,6 @@ class QTTaskModal extends Modal {
 
     const syncToday = () => {
       dateField.style.display = onlyToday.checked ? 'none' : '';
-      quickRow.style.display = onlyToday.checked ? 'none' : '';
       if (onlyToday.checked) { sIn.value = this.anchorDate; eIn.value = this.anchorDate; }
       refreshHint();
     };
@@ -1586,6 +1579,10 @@ class QTTaskModal extends Modal {
     const _q = Number(this.draft.quadrant);
     const quadrant = (_q >= 1 && _q <= 4) ? _q : 0;
     if (quadrant === 0) { start = ''; end = ''; }
+    if (quadrant !== 0 && !onlyToday.checked && (!start || !end)) {
+      new Notice(tr('请填写日期，或勾选「仅当天」/「暂不归属四象限」', 'Please fill in the date, or choose Single day / No quadrant'));
+      return;
+    }
     if (quadrant !== 0 && this.dayLock) {
       start = this.dayLock;
       if (!end || end < start) end = start;

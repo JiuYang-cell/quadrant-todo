@@ -51,7 +51,7 @@ Click the **calendar-days** icon in the left ribbon, press `Ctrl+T` / `Cmd+T`, o
 
 1. Click the `+` button in a date cell, the **+ New task** toolbar button, or run the **New quadrant task** command.
 2. Type a title, pick a quadrant (Q1-Q4) or choose **No quadrant**, then optionally set a start/end date and a note.
-3. Click **Save**. Leaving the dates empty sends the task to the **Unscheduled** inbox. Choosing **No quadrant** also keeps it unassigned and clears its dates.
+3. Click **Save**. If **Single day** is off, a date is required; choose a date range, tick **Single day**, or choose **No quadrant** to keep it unscheduled.
 
 ### Day view inbox
 
