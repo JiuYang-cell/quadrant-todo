@@ -3084,6 +3084,21 @@ class QTSettingTab extends PluginSettingTab {
         new Notice(t('已清空所有事项'));
       }));
 
+    c.appendChild(el('h3', 'qt-h3', tr('反馈与支持', 'Feedback & support')));
+    c.appendChild(el('p', 'qt-set-desc', tr(
+      '问题与功能建议请走 GitHub Issues；使用经验、工作流讨论请到 Obsidian 论坛。插件不收集任何遥测、使用统计或个人数据。',
+      'Please use GitHub Issues for bugs and feature requests, and the Obsidian forum for workflows and general discussion. This plugin collects no telemetry, usage analytics or personal data.'
+    )));
+    new Setting(c)
+      .setName(tr('报告问题 / 功能建议', 'Report a bug / request a feature'))
+      .setDesc(tr('打开 GitHub Issues，选择对应模板填写。', 'Opens GitHub Issues with the matching template.'))
+      .addButton(b => b.setButtonText(tr('打开 Issues', 'Open Issues')).onClick(() => window.open('https://github.com/JiuYang-cell/quadrant-todo/issues/new/choose')));
+    new Setting(c)
+      .setName(tr('参与讨论', 'Join the discussion'))
+      .setDesc(tr('GitHub Discussions 用于方案讨论；Obsidian 论坛用于使用经验交流。', 'GitHub Discussions for design talk; the Obsidian forum for usage and workflows.'))
+      .addButton(b => b.setButtonText('GitHub Discussions').onClick(() => window.open('https://github.com/JiuYang-cell/quadrant-todo/discussions')))
+      .addButton(b => b.setButtonText(tr('Obsidian 论坛', 'Obsidian Forum')).onClick(() => window.open('https://forum.obsidian.md/search?q=Quadrant%20TodoList')));
+
     localize(c);
   }
 }

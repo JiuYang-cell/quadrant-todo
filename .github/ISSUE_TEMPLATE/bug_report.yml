@@ -1,0 +1,76 @@
+name: Bug report
+description: Something in Quadrant TodoList is broken or behaves unexpectedly.
+title: "[Bug]: "
+labels:
+  - bug
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to report a problem. Please search existing issues first.
+        Do not paste private task titles, vault paths, or personal data — redact them.
+  - type: input
+    id: version
+    attributes:
+      label: Plugin version
+      description: Shown in Settings → Community plugins or the manifest.json version.
+      placeholder: "1.5.5"
+    validations:
+      required: true
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform
+      options:
+        - Windows
+        - macOS
+        - Linux
+        - iOS
+        - Android
+    validations:
+      required: true
+  - type: input
+    id: obsidian
+    attributes:
+      label: Obsidian version
+      placeholder: "1.15.1"
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Minimal steps that consistently trigger the problem.
+      placeholder: |
+        1. Open the day view on ...
+        2. Drag ...
+        3. See ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behaviour
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behaviour
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Console errors / screenshots
+      description: Optional. Open the developer console with Ctrl+Shift+I (Cmd+Option+I on macOS) and paste only relevant errors.
+      render: shell
+  - type: checkboxes
+    id: confirmations
+    attributes:
+      label: Confirmation
+      options:
+        - label: I searched existing issues and this is not a duplicate.
+          required: true
+        - label: I removed private task content, vault paths and personal data from this report.
+          required: true

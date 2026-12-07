@@ -115,6 +115,14 @@ node --check main.js
 
 Releases are automated by `.github/workflows/release.yml`: push a tag whose name matches `version` in `manifest.json` and the workflow verifies the match, generates a cryptographic build-provenance attestation for the three files with `actions/attest`, then creates a GitHub Release with `main.js`, `manifest.json` and `styles.css` attached.
 
+## Feedback and privacy
+
+- **GitHub Issues is the source of truth** for reproducible bugs and concrete feature requests: [open an issue](https://github.com/JiuYang-cell/quadrant-todo/issues/new/choose). Templates ask for version, platform, and reproduction steps.
+- **GitHub Discussions** is for open-ended design questions and workflows: [join the discussion](https://github.com/JiuYang-cell/quadrant-todo/discussions).
+- **The Obsidian forum** is the community space for usage questions and shared setups: [search Quadrant TodoList](https://forum.obsidian.md/search?q=Quadrant%20TodoList).
+- The same links are available inside **Settings → Quadrant TodoList → Feedback & support**, so users do not have to hunt for them.
+- **No telemetry.** The plugin does not send usage events, analytics, task content, vault paths, or identifiers anywhere. Feedback happens only when a user chooses to open one of the links and submit it.
+
 ## License
 
 MIT — see [LICENSE](LICENSE).

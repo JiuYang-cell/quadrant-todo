@@ -103,6 +103,14 @@ node --check main.js
 
 发版流程见 `.github/workflows/release.yml`：打一个与 `manifest.json` 里 `version` 一致的 tag，工作流先生成构建来源证明，再创建 Release 附上 `main.js` / `manifest.json` / `styles.css`。
 
+## 反馈与隐私
+
+- **GitHub Issues 是问题与需求的唯一真相源**：[提交 Issue](https://github.com/JiuYang-cell/quadrant-todo/issues/new/choose)。模板会询问版本、平台和复现步骤。
+- **GitHub Discussions** 用于开放式方案讨论和工作流交流：[参与讨论](https://github.com/JiuYang-cell/quadrant-todo/discussions)。
+- **Obsidian 论坛** 用于使用问题和配置分享：[搜索 Quadrant TodoList](https://forum.obsidian.md/search?q=Quadrant%20TodoList)。
+- 插件内 **设置 → Quadrant TodoList → 反馈与支持** 也放了同样的入口，不需要用户自己找链接。
+- **不做遥测。** 插件不会上传使用事件、统计分析、任务内容、库路径或任何标识符；只有用户主动点击入口并提交时，信息才会离开本机。
+
 ## 许可
 
 MIT

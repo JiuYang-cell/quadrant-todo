@@ -1,7 +1,7 @@
 {
   "id": "quadrant-todo",
   "name": "Quadrant TodoList",
-  "version": "1.5.4",
+  "version": "1.5.5",
   "minAppVersion": "1.4.0",
   "description": "Eisenhower-matrix task planner with a draggable month view, multi-day bars, an unscheduled inbox, day and review views, monthly/yearly stats, built-in holidays, and vault-local JSON storage.",
   "author": "JiuYang",

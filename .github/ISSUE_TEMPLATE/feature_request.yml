@@ -1,0 +1,53 @@
+name: Feature request
+description: Suggest an improvement for Quadrant TodoList.
+title: "[Feature]: "
+labels:
+  - enhancement
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please describe the workflow you want to support, not only the UI you imagine.
+        For open-ended discussion, use GitHub Discussions or the Obsidian forum instead.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem / use case
+      description: What are you trying to do, and where does the current plugin get in the way?
+      placeholder: "When planning a week with ... I need ..."
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: A concrete interaction or setting that would solve it.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Existing workarounds, other plugins, or simpler options.
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Month view
+        - Day view
+        - Unscheduled inbox
+        - Daily notes
+        - Statistics
+        - Settings / data
+        - Localization
+        - Other
+    validations:
+      required: true
+  - type: checkboxes
+    id: confirmations
+    attributes:
+      label: Confirmation
+      options:
+        - label: I searched existing issues and discussions for this idea.
+          required: true

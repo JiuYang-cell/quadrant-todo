@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: GitHub Discussions
+    url: https://github.com/JiuYang-cell/quadrant-todo/discussions
+    about: Ask questions, share workflows, or discuss a design idea before filing a request.
+  - name: Obsidian Forum
+    url: https://forum.obsidian.md/search?q=Quadrant%20TodoList
+    about: Community discussion about using the plugin with Obsidian.
