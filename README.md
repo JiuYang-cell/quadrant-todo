@@ -1,4 +1,4 @@
-# Quadrant Todo
+# Quadrant TodoList
 
 An Obsidian plugin that combines the Eisenhower Matrix with a calendar. Tasks can belong to one of four quadrants or stay unassigned for a while, multi-day tasks are drawn as Gantt-style bars across the month grid, and tasks can be dragged directly on the calendar to reschedule them.
 
@@ -18,7 +18,7 @@ Chinese translation: [README.zh.md](README.zh.md)
 - **Vault-local data with configurable paths** — tasks, reviews and settings live in a JSON file inside your vault. Data root and subpath are separate settings, with folder suggestions; daily notes have their own configurable folder.
 - **Bilingual UI** — follows the Obsidian interface language (Chinese / English) by default, and can be locked to either in Settings.
 - **Liquid Glass styling** — the day view, statistics and daily-note cards use a soft glass theme; the month calendar keeps the standard Obsidian look.
-- **Keyboard shortcut** — `Ctrl+T` on Windows/Linux and `Cmd+T` on macOS opens Quadrant Todo. You can change it in **Settings -> Hotkeys**.
+- **Keyboard shortcut** — `Ctrl+T` on Windows/Linux and `Cmd+T` on macOS opens Quadrant TodoList. You can change it in **Settings -> Hotkeys**.
 - **Localized date picker** — date fields use a `YYYY-MM-DD` text input plus a built-in calendar popover in English or Chinese, so they no longer inherit the operating system's native date-control language.
 
 The month calendar and the day detail are always in sync: every write broadcasts a refresh to all open views.
@@ -29,7 +29,7 @@ The month calendar and the day detail are always in sync: every write broadcasts
 
 1. Open **Settings -> Community plugins**.
 2. Turn off **Restricted mode** if it is on.
-3. Click **Browse**, search for `Quadrant Todo`, then click **Install**.
+3. Click **Browse**, search for `Quadrant TodoList`, then click **Install**.
 4. Enable the plugin in the **Installed plugins** list.
 
 ### Manual installation
@@ -37,7 +37,7 @@ The month calendar and the day detail are always in sync: every write broadcasts
 1. Download `main.js`, `manifest.json` and `styles.css` from the [latest release](https://github.com/JiuYang-cell/quadrant-todo/releases).
 2. In your vault, create the folder `.obsidian/plugins/quadrant-todo/` if it does not exist.
 3. Copy the three files into that folder.
-4. Restart Obsidian (or press `Ctrl+R` / `Cmd+R` to reload), then enable **Quadrant Todo** under **Settings -> Community plugins**.
+4. Restart Obsidian (or press `Ctrl+R` / `Cmd+R` to reload), then enable **Quadrant TodoList** under **Settings -> Community plugins**.
 
 Requires Obsidian 1.4.0 or newer. `isDesktopOnly` is false, so it also runs on mobile.
 
@@ -45,7 +45,7 @@ Requires Obsidian 1.4.0 or newer. `isDesktopOnly` is false, so it also runs on m
 
 ### Open the view
 
-Click the **calendar-days** icon in the left ribbon, press `Ctrl+T` / `Cmd+T`, or run **Open Quadrant Todo** from the Command Palette. The view opens on the month calendar; use the tabs to switch between **Month**, **Day**, **Monthly** and **Yearly**.
+Click the **calendar-days** icon in the left ribbon, press `Ctrl+T` / `Cmd+T`, or run **Open Quadrant TodoList** from the Command Palette. The view opens on the month calendar; use the tabs to switch between **Month**, **Day**, **Monthly** and **Yearly**.
 
 ### Create a task
 
@@ -85,7 +85,7 @@ The **Monthly** tab shows KPIs, a quadrant breakdown and a per-task table. The *
 
 ### Settings
 
-Open **Settings -> Quadrant Todo** to configure:
+Open **Settings -> Quadrant TodoList** to configure:
 
 - Interface language (auto / Chinese / English), first day of the week, default view, default quadrant, show completed tasks, tasks per cell, statistics scope, holiday display.
 - Quadrant names, axes and colours.

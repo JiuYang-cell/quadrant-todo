@@ -1,7 +1,7 @@
 'use strict';
 
 /*
- * Quadrant Todo (quadrant-todo)
+ * Quadrant TodoList (quadrant-todo)
  * ---------------------------------------------------------------
  * 1. 任务创建时必须选择四象限级别（Q1~Q4）
  * 2. 月视图：每个日期格可新建事项；跨天事项按周切分成甘特横条
@@ -18,7 +18,7 @@ const {
 } = require('obsidian');
 
 const VIEW_TYPE = 'quadrant-todo-view';
-const PLUGIN_NAME = 'Quadrant Todo';   // 插件正式名称（不随界面语言变化）
+const PLUGIN_NAME = 'Quadrant TodoList';   // 插件正式名称（不随界面语言变化）
 
 const DEFAULT_QUADS = [
   { key: 'q1', id: 1, emoji: '🟥', name: '立即做',       axis: '重要 × 紧急',     color: '#e74c3c' },
@@ -42,6 +42,9 @@ const DEFAULT_SETTINGS = {
   dataFile: '四象限计划/数据/quadrant-todo.json', // 库内数据文件：重装/换设备也能读回
   autoSyncDaily: true,   // 打开/刷新当日详情时自动同步笔记
   autoSyncFromNotes: true, // 笔记里勾选/改名/新增后自动同步回插件
+  // iCloud 镜像：把数据文件额外写一份到 iCloud 云盘目录，供 iPhone App 读写
+  mirrorEnabled: false,
+  mirrorPath: '',
   quads: DEFAULT_QUADS.map(q => Object.assign({}, q)),
 };
 
@@ -188,6 +191,8 @@ function normSettings(s) {
   if (typeof s.dailyFolder === 'string' && s.dailyFolder.trim()) out.dailyFolder = cleanVaultFolder(s.dailyFolder);
   if (typeof s.dataFile === 'string') out.dataFile = cleanVaultFile(s.dataFile, 'json');
   if (typeof s.dataRoot === 'string') out.dataRoot = cleanVaultFolder(s.dataRoot);
+  if (typeof s.mirrorEnabled === 'boolean') out.mirrorEnabled = s.mirrorEnabled;
+  if (typeof s.mirrorPath === 'string') out.mirrorPath = s.mirrorPath.trim();
   if (typeof s.dataSubPath === 'string') out.dataSubPath = cleanVaultFolder(s.dataSubPath);
   // 兼容旧版本：只有 dataFile 时，按「根目录 / 子目录 / 文件名」拆分
   if (s.dataRoot === undefined && typeof s.dataFile === 'string') {
@@ -295,7 +300,7 @@ const EN = {
   '存放文件夹': 'Note folder',
   '相对 Obsidian 库根目录，支持多级目录；留空则放在库根目录':
     'Relative to the vault root; subfolders supported. Empty = vault root',
-  '四象限计划/每日详情': 'Quadrant Todo/Daily',
+  '四象限计划/每日详情': 'Quadrant TodoList/Daily',
   '自动同步到笔记': 'Auto-sync to note',
   '打开或刷新当日详情时自动写入 / 更新该日笔记；关闭后只能通过「📄 每日详情笔记」按钮手动生成':
     'Write/update the note whenever a day view opens or refreshes. When off, use the 📄 Daily note button instead.',
@@ -309,7 +314,7 @@ const EN = {
   '数据文件': 'Data file',
   '相对库根目录的 .json 路径；修改后会自动把当前数据写入新位置':
     'Path to a .json file relative to the vault root; current data is written to the new location on change',
-  '四象限计划/数据/quadrant-todo.json': 'Quadrant Todo/data/quadrant-todo.json',
+  '四象限计划/数据/quadrant-todo.json': 'Quadrant TodoList/data/quadrant-todo.json',
   '重新载入 / 立即导出': 'Reload / export',
   '文件存在时以文件为准重新读取；不存在时把当前数据写进去':
     'Read from the file when it exists; otherwise write current data to it',
@@ -806,6 +811,10 @@ module.exports = class QuadrantTodoPlugin extends Plugin {
     this._dailyWriteGuard = {};
     this._noteSyncTimers = {};
     this.registerEvent(this.app.vault.on('modify', (file) => this.onDailyFileModified(file)));
+    // 监听库内数据文件：被外部（iPhone 端 App / 其它设备）改写时自动载入，避免手动重启
+    this._lastWrittenPayload = this._lastWrittenPayload || '';
+    this.registerEvent(this.app.vault.on('modify', (file) => this.onVaultDataFileModified(file)));
+    this.startMirrorWatch();
     this.addSettingTab(new QTSettingTab(this.app, this));
 
     this.addRibbonIcon('calendar-days', PLUGIN_NAME, () => this.activateView());
@@ -855,6 +864,74 @@ module.exports = class QuadrantTodoPlugin extends Plugin {
     return cleanVaultFile(s.dataFile, 'json');
   }
 
+  /* ---------------- iCloud 镜像（供 iPhone App 读写） ---------------- */
+  mirrorFs() {
+    try { return require('fs'); } catch (e) { return null; }
+  }
+
+  async writeMirror(payload) {
+    const st = this.data && this.data.settings;
+    if (!st || !st.mirrorEnabled || !st.mirrorPath) return;
+    const fs = this.mirrorFs();
+    if (!fs) return;
+    try {
+      const target = st.mirrorPath;
+      const dir = target.replace(/[\\/][^\\/]+$/, '');
+      if (dir) await fs.promises.mkdir(dir, { recursive: true });
+      const tmp = target + '.tmp';
+      await fs.promises.writeFile(tmp, payload, 'utf8');
+      await fs.promises.rename(tmp, target);
+      this._lastMirrorWrite = Date.now();
+    } catch (e) {
+      console.warn(PLUGIN_NAME + ': iCloud 镜像写入失败', e);
+    }
+  }
+
+  startMirrorWatch() {
+    const st = this.data && this.data.settings;
+    if (!st || !st.mirrorEnabled || !st.mirrorPath) return;
+    const fs = this.mirrorFs();
+    if (!fs) return;
+    if (this._mirrorWatcherPath === st.mirrorPath) return;
+    this.stopMirrorWatch();
+    this._mirrorWatcherPath = st.mirrorPath;
+    const target = st.mirrorPath;
+    fs.watchFile(target, { interval: 2000 }, async (curr) => {
+      if (!curr || !curr.mtimeMs) return;
+      if (curr.mtimeMs <= (this._lastMirrorWrite || 0)) return;
+      try {
+        const raw = await fs.promises.readFile(target, 'utf8');
+        await this.applyMirrorPayload(raw);
+      } catch (e) { /* 文件可能正被写入，下一轮再试 */ }
+    });
+  }
+
+  stopMirrorWatch() {
+    const fs = this.mirrorFs();
+    if (fs && this._mirrorWatcherPath) fs.unwatchFile(this._mirrorWatcherPath);
+    this._mirrorWatcherPath = null;
+  }
+
+  async applyMirrorPayload(raw) {
+    let d = null;
+    try { d = JSON.parse(raw); } catch (e) { return; }
+    if (!d || !Array.isArray(d.tasks)) return;
+    this.data.tasks = d.tasks.map(normTask).filter(Boolean);
+    if (d.settings) this.data.settings = normSettings(d.settings);
+    if (d.reviews && typeof d.reviews === 'object' && !Array.isArray(d.reviews)) this.data.reviews = d.reviews;
+    if (d.quotes && typeof d.quotes === 'object' && !Array.isArray(d.quotes)) this.data.quotes = d.quotes;
+    UI_LANG = resolveLang(this.data.settings.uiLang);
+    await this.persist();
+    new Notice(PLUGIN_NAME + ': 已同步 App 的改动');
+  }
+
+  async exportMirrorNow() {
+    const st = this.data.settings;
+    if (!st.mirrorPath) { new Notice('请先在设置里填写 iCloud 镜像路径'); return; }
+    await this.persist();
+    new Notice('已导出到 iCloud：' + st.mirrorPath);
+  }
+
   // 串行写队列：并发 persist 时，旧快照不会后写覆盖新数据
   writeVaultData() {
     this._writeChain = (this._writeChain || Promise.resolve())
@@ -874,6 +951,8 @@ module.exports = class QuadrantTodoPlugin extends Plugin {
     try {
       const parts = path.split('/'); parts.pop();
       await this.ensureFolder(parts.join('/'));
+      this._lastWrittenPayload = payload;
+      this.writeMirror(payload);
       const adapter = this.app.vault.adapter;
       let f = this.app.vault.getAbstractFileByPath(path);
       if (f) {
@@ -895,6 +974,30 @@ module.exports = class QuadrantTodoPlugin extends Plugin {
   }
 
   // 返回 true 表示确实从库内文件读到了数据
+  async onVaultDataFileModified(file) {
+    try {
+      if (!file || file.path !== this.dataPath()) return;
+      const raw = await this.app.vault.read(file);
+      if (raw === this._lastWrittenPayload) return;   // 自己写的，忽略
+      if (this._externalLoadTimer) clearTimeout(this._externalLoadTimer);
+      this._externalLoadTimer = setTimeout(async () => {
+        try {
+          const parsed = parseVaultJson(raw);
+          const d = parsed.data;
+          if (!d || !Array.isArray(d.tasks)) return;
+          this.data.tasks = d.tasks.map(normTask).filter(Boolean);
+          this.data.settings = normSettings(d.settings);
+          this.data.reviews = (d.reviews && typeof d.reviews === 'object' && !Array.isArray(d.reviews)) ? d.reviews : {};
+          this.data.quotes = (d.quotes && typeof d.quotes === 'object' && !Array.isArray(d.quotes)) ? d.quotes : {};
+          UI_LANG = resolveLang(this.data.settings.uiLang);
+          await this.saveData(this.data);
+          this.notifyAll();
+          new Notice(PLUGIN_NAME + ': 已载入外部同步的改动');
+        } catch (e) { console.warn(PLUGIN_NAME + ': 外部数据载入失败', e); }
+      }, 600);
+    } catch (e) { console.warn(PLUGIN_NAME + ': 监听数据文件失败', e); }
+  }
+
   async loadVaultData() {
     const path = this.dataPath();
     let f = null, raw = '';
@@ -2941,6 +3044,37 @@ class QTSettingTab extends PluginSettingTab {
       .addButton(btn => btn
         .setButtonText('立即生成')
         .onClick(() => { this.plugin.syncAllDailyNotes(); }));
+
+    c.appendChild(el('h3', 'qt-h3', 'iCloud 镜像（iPhone App 同步）'));
+    new Setting(c)
+      .setName('启用 iCloud 镜像')
+      .setDesc('把数据文件额外写一份到 iCloud 云盘目录，iPhone 上的 FlowTask App 读写这份文件即可双向同步')
+      .addToggle(tg => tg
+        .setValue(!!s.mirrorEnabled)
+        .onChange(v => {
+          s.mirrorEnabled = v;
+          this.plugin.persist().then(() => {
+            if (v) this.plugin.startMirrorWatch(); else this.plugin.stopMirrorWatch();
+          });
+          this.display();
+        }));
+    new Setting(c)
+      .setName('iCloud 镜像路径')
+      .setDesc('绝对路径，例如 /Users/你/Library/Mobile Documents/com~apple~CloudDocs/FlowTaskSync/quadrant-todo.json')
+      .addText(tx => tx
+        .setValue(s.mirrorPath || '')
+        .setPlaceholder('/Users/…/com~apple~CloudDocs/FlowTaskSync/quadrant-todo.json')
+        .onChange(v => { s.mirrorPath = v.trim(); this.plugin.persist(); }));
+    new Setting(c)
+      .setName('立即导出到 iCloud')
+      .setDesc('把当前任务写一份到上面的镜像路径')
+      .addButton(b => b
+        .setButtonText('导出')
+        .onClick(async () => {
+          await this.plugin.persist();
+          this.plugin.startMirrorWatch();
+          new Notice('已导出到 iCloud 镜像');
+        }));
 
     c.appendChild(el('h3', 'qt-h3', '本地数据'));
     c.appendChild(el('p', 'qt-set-desc', '任务、复盘与设置保存在 Vault 内的 JSON 文件里，不在插件目录中。把插件发布/重装到别的库后，只要把这个文件放进库里，打开插件就会自动读回数据。'));

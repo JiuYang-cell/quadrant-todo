@@ -1,9 +1,9 @@
 {
   "id": "quadrant-todo",
-  "name": "Quadrant Todo",
-  "version": "1.4.26",
+  "name": "Quadrant TodoList",
+  "version": "1.5.2",
   "minAppVersion": "1.4.0",
-  "description": "Eisenhower-matrix task planner: draggable month view with multi-day bars, unscheduled inbox, daily quadrant detail and review, monthly/yearly stats, plus built-in public holidays and 24 solar terms.",
+  "description": "Eisenhower-matrix task planner: draggable month view with multi-day bars, unscheduled inbox, daily quadrant detail and review, monthly/yearly stats, plus built-in public holidays and 24 solar terms，支持与 iOS App 通过库内 JSON 文件双向同步。",
   "author": "JiuYang",
   "authorUrl": "https://github.com/JiuYang-cell",
   "isDesktopOnly": false

@@ -1,4 +1,4 @@
-# Quadrant Todo（中文说明）
+# Quadrant TodoList（中文说明）
 
 > English version: [README.md](README.md)
 
@@ -27,7 +27,7 @@
 
 ### 从社区插件市场
 
-设置 → 第三方插件 → 浏览 → 搜索「Quadrant Todo」→ 安装并启用。
+设置 → 第三方插件 → 浏览 → 搜索「Quadrant TodoList」→ 安装并启用。
 
 ### 手动安装
 
@@ -37,7 +37,7 @@
 
 ### 打开视图
 
-点左侧日历图标、按 `Ctrl+T` / `Cmd+T`，或用命令面板「打开 Quadrant Todo」。标签页可切换月视图 / 当日详情 / 月度统计 / 年度统计。
+点左侧日历图标、按 `Ctrl+T` / `Cmd+T`，或用命令面板「打开 Quadrant TodoList」。标签页可切换月视图 / 当日详情 / 月度统计 / 年度统计。
 
 ### 新建事项
 
