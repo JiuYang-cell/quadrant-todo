@@ -3203,8 +3203,15 @@ class QTSettingTab extends PluginSettingTab {
         .setDesc(tr('象限 ', 'Quadrant ') + q.id + tr(' 的显示名称与颜色', ' name and color'));
 
       const name = el('input', 'qt-set-input');
-      name.type = 'text'; name.value = q.name; name.placeholder = tr('名称', 'Name');
-      name.addEventListener('input', () => { q.name = name.value.trim() || ('Q' + q.id); saveSoon(); });
+      name.type = 'text'; name.value = qname(q); name.placeholder = tr('名称', 'Name');
+      name.addEventListener('input', () => {
+        const v = name.value.trim();
+        const canonical = UI_LANG === 'en'
+          ? (Object.keys(QUAD_EN).find(k => QUAD_EN[k] === v) || v)
+          : v;
+        q.name = canonical || ('Q' + q.id);
+        saveSoon();
+      });
       st.controlEl.appendChild(name);
 
       const color = el('input', 'qt-set-color');
