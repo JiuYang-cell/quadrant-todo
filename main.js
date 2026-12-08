@@ -226,11 +226,38 @@ function normTask(t) {
     done: !!t.done,
     doneAt: Number(t.doneAt) || 0,
     note: t.note ? String(t.note) : '',
-    repeat: t.repeat === 'daily' ? 'daily' : '',
+    repeat: ['daily', 'weekly', 'monthly', 'yearly'].indexOf(t.repeat) >= 0 ? t.repeat : '',
     seriesId: t.seriesId ? String(t.seriesId) : '',
     createdAt: Number(t.createdAt) || Date.now(),
   };
 }
+function repeatDates(start, until, freq, max) {
+  const out = [];
+  if (!start || !until || until < start) return out;
+  const base = parseDate(start);
+  const y = base.getFullYear(), m = base.getMonth(), d = base.getDate();
+  const limit = Number(max) || 366;
+  for (let i = 0; out.length < limit; i++) {
+    let cur;
+    if (freq === 'weekly') {
+      cur = new Date(y, m, d + i * 7);
+    } else if (freq === 'monthly') {
+      const dim = new Date(y, m + i + 1, 0).getDate();
+      cur = new Date(y, m + i, Math.min(d, dim));
+    } else if (freq === 'yearly') {
+      const targetY = y + i;
+      const dim = new Date(targetY, m + 1, 0).getDate();
+      cur = new Date(targetY, m, Math.min(d, dim));
+    } else {
+      cur = new Date(y, m, d + i);
+    }
+    const iso = fmtDate(cur);
+    if (iso > until) break;
+    out.push(iso);
+  }
+  return out;
+}
+
 function buildWeeks(year, month, weekStart) {
   const first = new Date(year, month - 1, 1);
   const lead = (first.getDay() - weekStart + 7) % 7;
@@ -1541,14 +1568,17 @@ class QTTaskModal extends Modal {
     onlyToday.addEventListener('change', syncToday);
     syncToday();
 
-    // 每天循环：为区间内每一天生成一条独立事项，完成状态互不影响
-    const repeat = el('input');
-    repeat.type = 'checkbox';
-    repeat.checked = this.draft.repeat === 'daily' || !!(this.existing && this.existing.repeat === 'daily');
-    const repeatRow = el('label', 'qt-checkrow');
-    repeatRow.appendChild(repeat);
-    repeatRow.appendChild(el('span', null, tr('每天循环', 'Repeat daily')));
-    c.appendChild(repeatRow);
+    // 循环频率：每天 / 每周 / 每月 / 每年；为每个发生日生成独立事项
+    const repeat = el('select', 'qt-input');
+    [['none', tr('不循环', 'Does not repeat')], ['daily', tr('每天', 'Daily')], ['weekly', tr('每周', 'Weekly')], ['monthly', tr('每月', 'Monthly')], ['yearly', tr('每年', 'Yearly')]].forEach(([v, label]) => {
+      const o = el('option', null, label); o.value = v; repeat.appendChild(o);
+    });
+    repeat.value = (this.existing && this.existing.repeat) || (this.draft && this.draft.repeat) || 'none';
+    if (this.existing && this.existing.seriesId) repeat.disabled = true;
+    const repeatWrap = el('div', 'qt-col');
+    repeatWrap.appendChild(el('small', 'qt-sub', tr('循环频率', 'Repeat')));
+    repeatWrap.appendChild(repeat);
+    c.appendChild(repeatWrap);
 
     let scopeCtl = null;
     if (this.existing && this.existing.seriesId) {
@@ -1572,13 +1602,13 @@ class QTTaskModal extends Modal {
     );
     untilField.input.placeholder = 'YYYY-MM-DD';
     const untilWrap = el('div', 'qt-col');
-    untilWrap.appendChild(el('small', 'qt-sub', tr('重复至（最多 366 天）', 'Repeat until (max 366 days)')));
+    untilWrap.appendChild(el('small', 'qt-sub', tr('重复至（最多 366 次）', 'Repeat until (max 366 occurrences)')));
     untilWrap.appendChild(untilField.wrap);
-    untilWrap.style.display = repeat.checked && !this.existing ? '' : 'none';
+    untilWrap.style.display = repeat.value !== 'none' && !(this.existing && this.existing.seriesId) ? '' : 'none';
     c.appendChild(untilWrap);
 
     repeat.addEventListener('change', () => {
-      untilWrap.style.display = repeat.checked && !this.existing ? '' : 'none';
+      untilWrap.style.display = repeat.value !== 'none' && !(this.existing && this.existing.seriesId) ? '' : 'none';
     });
 
     // 备注
@@ -1595,7 +1625,7 @@ class QTTaskModal extends Modal {
       del.addEventListener('click', async () => {
         if (this.existing.seriesId) {
           const choice = await qtConfirmChoice(
-            tr('「' + this.existing.title + '」属于每天循环系列，要删除哪一部分？', '"' + this.existing.title + '" is part of a daily series. What should be deleted?'),
+            tr('「' + this.existing.title + '」属于循环系列，要删除哪一部分？', '"' + this.existing.title + '" is part of a repeating series. What should be deleted?'),
             [
               { label: tr('仅删除这一天', 'This day only'), value: 'one' },
               { label: tr('删除整个循环系列', 'The whole series'), value: 'all', danger: true },
@@ -1679,7 +1709,8 @@ class QTTaskModal extends Modal {
       start = this.dayLock;
       if (!end || end < start) end = start;
     }
-    const repeatOn = !!(repeatCtl && repeatCtl.checked);
+    const freq = repeatCtl ? String(repeatCtl.value || 'none') : 'none';
+    const repeatOn = ['daily', 'weekly', 'monthly', 'yearly'].indexOf(freq) >= 0;
     if (repeatOn && quadrant === 0) {
       new Notice(tr('循环事项需要先选择一个四象限', 'A repeating task needs a quadrant'));
       return;
@@ -1691,7 +1722,7 @@ class QTTaskModal extends Modal {
         x.title = t;
         x.quadrant = quadrant;
         x.note = note.value.trim();
-        if (repeatOn) { x.repeat = 'daily'; x.seriesId = sid; }
+        if (repeatOn) { x.repeat = freq; x.seriesId = sid; }
         else { delete x.repeat; delete x.seriesId; }
       });
       this.plugin.persist();
@@ -1699,7 +1730,7 @@ class QTTaskModal extends Modal {
       new Notice(tr('循环系列已更新', 'Repeating series updated'));
       return;
     }
-    if (!this.existing && repeatOn) {
+    if (repeatOn && (!this.existing || !this.existing.seriesId)) {
       if (!start) {
         new Notice(tr('请填写循环的开始日期', 'Please fill in the start date for the repeat'));
         return;
@@ -1707,23 +1738,31 @@ class QTTaskModal extends Modal {
       let until = String((untilCtl && untilCtl.value) || '').trim() || addDays(start, 30);
       if (!isoOk(until)) until = addDays(start, 30);
       if (until < start) until = start;
-      if (diffDays(start, until) > 365) until = addDays(start, 365);
-      const sid = uid();
+      const dates = repeatDates(start, until, freq, 366);
+      if (!dates.length) {
+        new Notice(tr('循环区间内没有有效日期', 'The repeat range has no valid dates'));
+        return;
+      }
+      const sid = (this.existing && this.existing.seriesId) || uid();
       const noteText = note.value.trim();
-      let day = start;
-      let i = 0;
-      while (day <= until) {
-        this.plugin.data.tasks.push({
-          id: uid(), createdAt: Date.now() + i, title: t, quadrant,
-          start: day, end: day, note: noteText, done: false, doneAt: 0,
-          repeat: 'daily', seriesId: sid,
+      let index = 0;
+      if (this.existing) {
+        Object.assign(this.existing, {
+          title: t, quadrant, start: dates[0], end: dates[0], note: noteText,
+          repeat: freq, seriesId: sid,
         });
-        day = addDays(day, 1);
-        i++;
+        index = 1;
+      }
+      for (; index < dates.length; index++) {
+        this.plugin.data.tasks.push({
+          id: uid(), createdAt: Date.now() + index, title: t, quadrant,
+          start: dates[index], end: dates[index], note: noteText, done: false, doneAt: 0,
+          repeat: freq, seriesId: sid,
+        });
       }
       this.plugin.persist();
       this.close();
-      new Notice(tr('已创建 ' + i + ' 天的循环事项', 'Created ' + i + ' daily occurrences'));
+      new Notice(tr('已创建 ' + dates.length + ' 条循环事项', 'Created ' + dates.length + ' repeating occurrences'));
       return;
     }
     const patch = {
@@ -1731,7 +1770,7 @@ class QTTaskModal extends Modal {
       start, end, note: note.value.trim(),
       done: !!this.draft.done,
       doneAt: this.draft.done ? (Number(this.draft.doneAt) || 0) : 0,
-      repeat: this.existing ? (repeatOn ? 'daily' : '') : '',
+      repeat: this.existing ? (repeatOn ? freq : '') : '',
       seriesId: this.existing ? (repeatOn ? (this.existing.seriesId || '') : '') : '',
     };
     if (this.existing) {
@@ -2095,7 +2134,7 @@ class QuadrantTodoView extends ItemView {
     cb.addEventListener('click', ev => this.toggleDone(t, ev));
     c.appendChild(cb);
     c.appendChild(el('span', 'qt-chip-txt', (t.repeat ? '↻ ' : '') + t.title));
-    c.title = (t.repeat ? '↻ 每天循环\n' : '') + t.title + '\nQ' + q.id + ' ' + qname(q) + '｜' +
+    c.title = (t.repeat ? '↻ 循环\n' : '') + t.title + '\nQ' + q.id + ' ' + qname(q) + '｜' +
       (t.start ? (t.start + (t.end !== t.start ? ' → ' + t.end : '')) : '未安排') +
       '\n拖动可改期 · 点击编辑';
     this.bindChipDrag(c, t);
