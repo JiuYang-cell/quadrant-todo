@@ -226,6 +226,8 @@ function normTask(t) {
     done: !!t.done,
     doneAt: Number(t.doneAt) || 0,
     note: t.note ? String(t.note) : '',
+    repeat: t.repeat === 'daily' ? 'daily' : '',
+    seriesId: t.seriesId ? String(t.seriesId) : '',
     createdAt: Number(t.createdAt) || Date.now(),
   };
 }
@@ -1539,6 +1541,46 @@ class QTTaskModal extends Modal {
     onlyToday.addEventListener('change', syncToday);
     syncToday();
 
+    // 每天循环：为区间内每一天生成一条独立事项，完成状态互不影响
+    const repeat = el('input');
+    repeat.type = 'checkbox';
+    repeat.checked = this.draft.repeat === 'daily' || !!(this.existing && this.existing.repeat === 'daily');
+    const repeatRow = el('label', 'qt-checkrow');
+    repeatRow.appendChild(repeat);
+    repeatRow.appendChild(el('span', null, tr('每天循环', 'Repeat daily')));
+    c.appendChild(repeatRow);
+
+    let scopeCtl = null;
+    if (this.existing && this.existing.seriesId) {
+      const scopeRow = el('div', 'qt-row');
+      const sc = el('select', 'qt-input');
+      [['single', tr('仅修改这一天', 'This occurrence only')], ['series', tr('修改整个循环系列', 'Whole repeating series')]].forEach(([v, label]) => {
+        const o = el('option', null, label); o.value = v; sc.appendChild(o);
+      });
+      scopeCtl = sc;
+      const scWrap = el('div', 'qt-col');
+      scWrap.appendChild(el('small', 'qt-sub', tr('应用范围', 'Apply to')));
+      scWrap.appendChild(sc);
+      scopeRow.appendChild(scWrap);
+      c.appendChild(scopeRow);
+    }
+
+    const untilField = qtDateField(
+      this.draft.repeatUntil || addDays(this.draft.start || this.anchorDate || today(), 30),
+      this.plugin.data.settings.weekStart,
+      {}
+    );
+    untilField.input.placeholder = 'YYYY-MM-DD';
+    const untilWrap = el('div', 'qt-col');
+    untilWrap.appendChild(el('small', 'qt-sub', tr('重复至（最多 366 天）', 'Repeat until (max 366 days)')));
+    untilWrap.appendChild(untilField.wrap);
+    untilWrap.style.display = repeat.checked && !this.existing ? '' : 'none';
+    c.appendChild(untilWrap);
+
+    repeat.addEventListener('change', () => {
+      untilWrap.style.display = repeat.checked && !this.existing ? '' : 'none';
+    });
+
     // 备注
     const note = el('textarea', 'qt-input qt-textarea');
     note.placeholder = tr('备注（可选）', 'Notes (optional)');
@@ -1551,6 +1593,28 @@ class QTTaskModal extends Modal {
       const del = el('button', 'qt-btn qt-btn-danger', tr('删除', 'Delete'));
       del.type = 'button';
       del.addEventListener('click', async () => {
+        if (this.existing.seriesId) {
+          const choice = await qtConfirmChoice(
+            tr('「' + this.existing.title + '」属于每天循环系列，要删除哪一部分？', '"' + this.existing.title + '" is part of a daily series. What should be deleted?'),
+            [
+              { label: tr('仅删除这一天', 'This day only'), value: 'one' },
+              { label: tr('删除整个循环系列', 'The whole series'), value: 'all', danger: true },
+            ],
+            { title: tr('删除循环事项', 'Delete repeating task') }
+          );
+          if (!choice) return;
+          const arr = this.plugin.data.tasks;
+          if (choice === 'all') {
+            this.plugin.data.tasks = arr.filter(t => t.seriesId !== this.existing.seriesId);
+          } else {
+            const i = arr.findIndex(t => t.id === this.existing.id);
+            if (i >= 0) arr.splice(i, 1);
+          }
+          this.plugin.persist();
+          this.close();
+          new Notice(tr('循环事项已删除', 'Repeating task deleted'));
+          return;
+        }
         const ok = await qtConfirm(
           tr('确定删除事项「' + this.existing.title + '」？', 'Delete task "' + this.existing.title + '"?'),
           { danger: true, title: tr('删除事项', 'Delete task'), confirmText: tr('删除', 'Delete') }
@@ -1572,17 +1636,17 @@ class QTTaskModal extends Modal {
     actions.appendChild(cancel);
     const save = el('button', 'qt-btn qt-btn-primary', tr('保存', 'Save'));
     save.type = 'button';
-    save.addEventListener('click', () => this.commit(title, sIn, eIn, note, onlyToday));
+    save.addEventListener('click', () => this.commit(title, sIn, eIn, note, onlyToday, repeat, untilField.input, scopeCtl));
     actions.appendChild(save);
     c.appendChild(actions);
 
     title.addEventListener('keydown', e => {
-      if (e.key === 'Enter') this.commit(title, sIn, eIn, note, onlyToday);
+      if (e.key === 'Enter') this.commit(title, sIn, eIn, note, onlyToday, repeat, untilField.input, scopeCtl);
     });
     setTimeout(() => { try { title.focus(); } catch (e) {} }, 60);
   }
 
-  commit(title, sIn, eIn, note, onlyToday) {
+  commit(title, sIn, eIn, note, onlyToday, repeatCtl, untilCtl, scopeCtl) {
     const t = title.value.trim();
     if (!t) { new Notice(tr('请填写事项标题', 'Please enter a task title')); title.focus(); return; }
     const oldStart = this.existing ? this.existing.start : '';
@@ -1615,11 +1679,60 @@ class QTTaskModal extends Modal {
       start = this.dayLock;
       if (!end || end < start) end = start;
     }
+    const repeatOn = !!(repeatCtl && repeatCtl.checked);
+    if (repeatOn && quadrant === 0) {
+      new Notice(tr('循环事项需要先选择一个四象限', 'A repeating task needs a quadrant'));
+      return;
+    }
+    if (this.existing && this.existing.seriesId && scopeCtl && scopeCtl.value === 'series') {
+      const sid = this.existing.seriesId;
+      this.plugin.data.tasks.forEach(x => {
+        if (x.seriesId !== sid) return;
+        x.title = t;
+        x.quadrant = quadrant;
+        x.note = note.value.trim();
+        if (repeatOn) { x.repeat = 'daily'; x.seriesId = sid; }
+        else { delete x.repeat; delete x.seriesId; }
+      });
+      this.plugin.persist();
+      this.close();
+      new Notice(tr('循环系列已更新', 'Repeating series updated'));
+      return;
+    }
+    if (!this.existing && repeatOn) {
+      if (!start) {
+        new Notice(tr('请填写循环的开始日期', 'Please fill in the start date for the repeat'));
+        return;
+      }
+      let until = String((untilCtl && untilCtl.value) || '').trim() || addDays(start, 30);
+      if (!isoOk(until)) until = addDays(start, 30);
+      if (until < start) until = start;
+      if (diffDays(start, until) > 365) until = addDays(start, 365);
+      const sid = uid();
+      const noteText = note.value.trim();
+      let day = start;
+      let i = 0;
+      while (day <= until) {
+        this.plugin.data.tasks.push({
+          id: uid(), createdAt: Date.now() + i, title: t, quadrant,
+          start: day, end: day, note: noteText, done: false, doneAt: 0,
+          repeat: 'daily', seriesId: sid,
+        });
+        day = addDays(day, 1);
+        i++;
+      }
+      this.plugin.persist();
+      this.close();
+      new Notice(tr('已创建 ' + i + ' 天的循环事项', 'Created ' + i + ' daily occurrences'));
+      return;
+    }
     const patch = {
       title: t, quadrant,
       start, end, note: note.value.trim(),
       done: !!this.draft.done,
       doneAt: this.draft.done ? (Number(this.draft.doneAt) || 0) : 0,
+      repeat: this.existing ? (repeatOn ? 'daily' : '') : '',
+      seriesId: this.existing ? (repeatOn ? (this.existing.seriesId || '') : '') : '',
     };
     if (this.existing) {
       Object.assign(this.existing, patch);
@@ -1976,13 +2089,13 @@ class QuadrantTodoView extends ItemView {
 
   chip(t) {
     const q = this.plugin.quadById(t.quadrant);
-    const c = el('div', 'qt-chip qt-' + q.key + (t.done ? ' is-done' : ''));
+    const c = el('div', 'qt-chip qt-' + q.key + (t.done ? ' is-done' : '') + (t.repeat ? ' is-repeat' : ''));
     const cb = el('input', 'qt-cb');
     cb.type = 'checkbox'; cb.checked = !!t.done; cb.title = '标记完成';
     cb.addEventListener('click', ev => this.toggleDone(t, ev));
     c.appendChild(cb);
-    c.appendChild(el('span', 'qt-chip-txt', t.title));
-    c.title = t.title + '\nQ' + q.id + ' ' + qname(q) + '｜' +
+    c.appendChild(el('span', 'qt-chip-txt', (t.repeat ? '↻ ' : '') + t.title));
+    c.title = (t.repeat ? '↻ 每天循环\n' : '') + t.title + '\nQ' + q.id + ' ' + qname(q) + '｜' +
       (t.start ? (t.start + (t.end !== t.start ? ' → ' + t.end : '')) : '未安排') +
       '\n拖动可改期 · 点击编辑';
     this.bindChipDrag(c, t);
@@ -2569,7 +2682,7 @@ class QuadrantTodoView extends ItemView {
       cb.addEventListener('click', ev => this.toggleDone(t, ev));
       row.appendChild(cb);
       const main = el('div', 'qt-task-main');
-      main.appendChild(el('div', 'qt-task-title', t.title));
+      main.appendChild(el('div', 'qt-task-title', (t.repeat ? '↻ ' : '') + t.title));
       const meta = el('div', 'qt-task-meta');
       meta.appendChild(el('span', 'qt-badge', tr('未安排', 'Unscheduled')));
       if (t.done && t.doneAt) meta.appendChild(el('span', 'qt-done-time', tr('完成 ', 'Done ') + formatClock(t.doneAt)));
@@ -3258,6 +3371,34 @@ function qtConfirm(message, opts) {
     overlay.appendChild(box);
     document.body.appendChild(overlay);
     setTimeout(() => { try { ok.focus(); } catch (e) {} }, 30);
+  });
+}
+
+function qtConfirmChoice(message, choices, opts) {
+  opts = opts || {};
+  return new Promise(resolve => {
+    const overlay = el('div', 'qt-confirm-overlay');
+    const box = el('div', 'qt-confirm');
+    box.appendChild(el('div', 'qt-confirm-title', opts.title || tr('请选择', 'Choose')));
+    box.appendChild(el('div', 'qt-confirm-msg', message));
+    const actions = el('div', 'qt-confirm-actions');
+    const close = v => { overlay.remove(); document.removeEventListener('keydown', key, true); resolve(v); };
+    const key = ev => { if (ev.key === 'Escape') { ev.preventDefault(); close(null); } };
+    (choices || []).forEach(c => {
+      const b = el('button', 'qt-btn ' + (c.danger ? 'qt-btn-danger' : ''), c.label);
+      b.type = 'button';
+      b.addEventListener('click', () => close(c.value));
+      actions.appendChild(b);
+    });
+    const cancel = el('button', 'qt-btn', opts.cancelText || tr('取消', 'Cancel'));
+    cancel.type = 'button';
+    cancel.addEventListener('click', () => close(null));
+    actions.appendChild(cancel);
+    box.appendChild(actions);
+    overlay.appendChild(box);
+    overlay.addEventListener('mousedown', ev => { if (ev.target === overlay) close(null); });
+    document.body.appendChild(overlay);
+    document.addEventListener('keydown', key, true);
   });
 }
 
